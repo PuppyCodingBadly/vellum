@@ -19,6 +19,7 @@ VERSION=
 DRY_RUN=false
 SKIP_TESTS=false
 NOTES_FILE=
+APK_FILE=
 PAGES_DIR=$DEFAULT_PAGES_DIR
 FLUTTER_BUILD_CMD=${FLUTTER_BUILD_CMD:-$DEFAULT_FLUTTER_BUILD_CMD}
 BUILDER=${BUILDER:-"flatpak run org.flatpak.Builder"}
@@ -38,6 +39,7 @@ Options:
   --skip-tests     Skip flutter analyze and flutter test in preflight.
   --notes FILE     Use FILE as the GitHub release body instead of the
                    metainfo.xml <release> description.
+  --apk FILE       Attach the Android APK at FILE to the GitHub release.
   --pages DIR      gh-pages worktree (default: /tmp/vellum-gh).
   -h, --help       Show this help.
 
@@ -154,6 +156,11 @@ while [ "$#" -gt 0 ]; do
     --notes)
       [ "$#" -ge 2 ] || die "--notes needs a file"
       NOTES_FILE=$2
+      shift
+      ;;
+    --apk)
+      [ "$#" -ge 2 ] || die "--apk needs a file"
+      APK_FILE=$2
       shift
       ;;
     --pages)
@@ -278,6 +285,22 @@ else
   if [ -z "$NOTES_TEXT" ]; then
     NOTES_TEXT="Vellum $VERSION."
   fi
+fi
+
+# The APK is built separately (see docs/android.md); the release only checks
+# that the file is a non-empty APK and attaches it unchanged.
+if [ -n "$APK_FILE" ]; then
+  if [ "$DRY_RUN" != true ]; then
+    [ -f "$APK_FILE" ] || die "APK not found: $APK_FILE"
+    [ -s "$APK_FILE" ] || die "APK is empty: $APK_FILE"
+    case $APK_FILE in
+      *.apk) ;;
+      *) die "APK must end in .apk: $APK_FILE" ;;
+    esac
+    unzip -l "$APK_FILE" AndroidManifest.xml >/dev/null 2>&1 ||
+      die "not an APK archive: $APK_FILE"
+  fi
+  APK_SHA256=$(sha256sum "$APK_FILE" 2>/dev/null | cut -d' ' -f1 || true)
 fi
 
 # The website sentence is the first release paragraph, collapsed to one line.
@@ -529,8 +552,11 @@ fi
 run git tag -a "$TAG" -m "Vellum $VERSION" "$RELEASE_COMMIT"
 run git push "$PUSH_URL" master
 run git push "$PUSH_URL" "refs/tags/$TAG"
-run gh release create "$TAG" "$BUNDLE_FILE" \
-  "$ROOT/$APP_ID.flatpakref" "$ROOT/$APP_ID.flatpakrepo" \
+ASSETS=("$BUNDLE_FILE" "$ROOT/$APP_ID.flatpakref" "$ROOT/$APP_ID.flatpakrepo")
+if [ -n "$APK_FILE" ]; then
+  ASSETS+=("$APK_FILE")
+fi
+run gh release create "$TAG" "${ASSETS[@]}" \
   --title "Vellum $VERSION" --notes-file "$NOTES_PATH" --latest
 
 if [ "$DRY_RUN" = true ]; then
@@ -541,3 +567,7 @@ fi
 printf 'Released Vellum %s\n' "$VERSION"
 printf '  bundle: %s\n' "$BUNDLE_FILE"
 printf '  sha256: %s\n' "$SHA256"
+if [ -n "$APK_FILE" ]; then
+  printf '  apk: %s\n' "$APK_FILE"
+  printf '  apk sha256: %s\n' "$APK_SHA256"
+fi

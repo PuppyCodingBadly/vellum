@@ -2,11 +2,13 @@
 
 > **Contributors/agents: see [ACTION_PLAN.md](ACTION_PLAN.md) — the prioritized, executable improvement plan for this repo.**
 
-Vellum is a calibre-inspired ebook library manager for Linux desktop. It keeps the
-catalogue in a local SQLite database, reads EPUB, MOBI, and PDF books, and
-looks up metadata and covers from several online sources.
+Vellum is a calibre-inspired ebook library manager for Linux desktop and
+Android. It keeps the catalogue in a local SQLite database, reads EPUB, MOBI,
+and PDF books, and looks up metadata and covers from several online sources.
 
 ## Install
+
+### Linux
 
 ```sh
 flatpak install --user https://puppycodingbadly.github.io/vellum/io.github.vellum.Vellum.flatpakref
@@ -14,6 +16,14 @@ flatpak run io.github.vellum.Vellum
 ```
 
 Updates: `flatpak update io.github.vellum.Vellum`.
+
+### Android
+
+Download `vellum-0.5.0-universal.apk` from the
+[latest release](https://github.com/PuppyCodingBadly/vellum/releases/latest)
+and open it on the device. Android 7.0 or newer is required; no storage
+permission is asked for. See [docs/android.md](docs/android.md) for the build,
+signing and platform differences.
 
 
 ## Features

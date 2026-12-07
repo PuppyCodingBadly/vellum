@@ -6,6 +6,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'platform.dart';
+
 /// Application settings persisted as plain JSON.
 class VellumConfig {
   final String path;
@@ -45,14 +47,8 @@ class VellumConfig {
     }
   }
 
-  /// `~/.local/share/vellum`, honoring `XDG_DATA_HOME`.
-  static String dataDir() {
-    final xdg = Platform.environment['XDG_DATA_HOME'];
-    final base = (xdg != null && xdg.isNotEmpty)
-        ? xdg
-        : '${Platform.environment['HOME'] ?? Directory.current.path}/.local/share';
-    return '$base/vellum';
-  }
+  /// The platform's writable data directory, resolved at startup.
+  static String dataDir() => VellumPlatform.dataDir;
 
   static final Map<String, Object?> _defaults = {
     'color_scheme': 'system',

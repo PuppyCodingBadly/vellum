@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../core/models.dart';
+import '../core/platform.dart';
 import '../core/sorting.dart';
 import 'book_details_page.dart';
 import 'reader_page.dart';
@@ -186,17 +187,19 @@ class LibraryPageState extends State<LibraryPage> {
               minHeight: 38,
             ),
             suffixIcon: value.text.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.only(right: 10),
-                    child: Text(
-                      'Ctrl F',
-                      style: VellumType.ui(
-                        10.5,
-                        weight: FontWeight.w500,
-                        color: palette.textDim.withValues(alpha: 0.75),
-                      ),
-                    ),
-                  )
+                ? (VellumPlatform.isDesktop
+                      ? Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: Text(
+                            'Ctrl F',
+                            style: VellumType.ui(
+                              10.5,
+                              weight: FontWeight.w500,
+                              color: palette.textDim.withValues(alpha: 0.75),
+                            ),
+                          ),
+                        )
+                      : null)
                 : IconButton(
                     tooltip: 'Clear search',
                     icon: const Icon(Icons.close, size: 15),
@@ -234,6 +237,21 @@ class LibraryPageState extends State<LibraryPage> {
       ),
     );
 
+    final addBooks = IconButton(
+      tooltip: 'Add books',
+      onPressed: state.addingBooks
+          ? null
+          : () => unawaited(state.addBooksFromDevice()),
+      icon: state.addingBooks
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.add, size: 20),
+      visualDensity: VisualDensity.compact,
+    );
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         VellumSpace.xl,
@@ -252,7 +270,8 @@ class LibraryPageState extends State<LibraryPage> {
                 Row(
                   children: [
                     Expanded(child: search),
-                    const SizedBox(width: 6),
+                    addBooks,
+                    const SizedBox(width: 2),
                     sort,
                   ],
                 ),
@@ -264,7 +283,8 @@ class LibraryPageState extends State<LibraryPage> {
             children: [
               Expanded(child: title),
               search,
-              const SizedBox(width: 8),
+              addBooks,
+              const SizedBox(width: 2),
               sort,
             ],
           );
@@ -288,7 +308,11 @@ class LibraryPageState extends State<LibraryPage> {
         : 'No books in your library yet.';
     final description = hasQuery
         ? 'Try a different title, author, ISBN, or a word from the book text.'
-        : 'Import a calibre library or add books from a store plugin to begin.';
+        : VellumPlatform.supportsDirectoryPicker
+        ? 'Add books from your device, import a calibre library, or download '
+              'from a store plugin to begin.'
+        : 'Add books from your device or download from a store plugin to '
+              'begin.';
 
     return Center(
       child: SingleChildScrollView(
@@ -334,10 +358,20 @@ class LibraryPageState extends State<LibraryPage> {
               if (!hasQuery) ...[
                 const SizedBox(height: VellumSpace.lg),
                 FilledButton.icon(
-                  onPressed: () => unawaited(state.chooseAndImportCalibre()),
+                  onPressed: state.addingBooks
+                      ? null
+                      : () => unawaited(state.addBooksFromDevice()),
                   icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Import calibre library'),
+                  label: const Text('Add books'),
                 ),
+                if (VellumPlatform.supportsDirectoryPicker) ...[
+                  const SizedBox(height: VellumSpace.xs),
+                  TextButton(
+                    onPressed: () =>
+                        unawaited(state.chooseAndImportCalibre()),
+                    child: const Text('Import calibre library'),
+                  ),
+                ],
               ],
             ],
           ),

@@ -25,6 +25,17 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.0" date="2026-12-06">
+      <description>
+        <p>Vellum now runs on Android. The library, EPUB, MOBI and PDF
+        reading, metadata lookup, shelves, statistics and handwriting
+        annotations work on phones and tablets, and books are added through
+        the system file picker without a storage permission.</p>
+        <p>Desktop keeps calibre plugins, Tesseract OCR and calibre library
+        import; Android runs the built-in metadata sources and readers
+        without those desktop-only tools.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-11-15">
       <description>
         <p>Scanned PDF pages now reflow: pages without a text layer are read

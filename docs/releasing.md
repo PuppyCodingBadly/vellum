@@ -22,7 +22,7 @@ if `HEAD` moved during the run.
 ## Usage
 
 ```
-tool/release.sh VERSION [--dry-run] [--skip-tests] [--notes FILE] [--pages DIR]
+tool/release.sh VERSION [--dry-run] [--skip-tests] [--notes FILE] [--apk FILE] [--pages DIR]
 ```
 
 | Option | Effect |
@@ -30,6 +30,7 @@ tool/release.sh VERSION [--dry-run] [--skip-tests] [--notes FILE] [--pages DIR]
 | `--dry-run` | Run preflight and print every command without executing it. |
 | `--skip-tests` | Skip `flutter analyze` and `flutter test` in preflight. |
 | `--notes FILE` | Use `FILE` as the GitHub release body instead of the metainfo description. |
+| `--apk FILE` | Attach the Android APK at `FILE` to the GitHub release. |
 | `--pages DIR` | Use `DIR` as the gh-pages worktree. Default: `/tmp/vellum-gh`. |
 
 `--notes` is useful when the release body needs Markdown that the metainfo
@@ -150,6 +151,23 @@ Without `--notes`, the release body is extracted from the metainfo
 `<description>`. The bundle is the release asset. The tag and the GitHub
 release are created last; nothing is tagged until the artifact has been
 verified and the website has been published.
+
+### Android APK
+
+The Android app is built separately from the same commit (see
+[docs/android.md](android.md)):
+
+```sh
+flutter build apk --release
+cp build/app/outputs/flutter-apk/app-release.apk \
+  build/vellum-VERSION-universal.apk
+tool/release.sh VERSION --apk build/vellum-VERSION-universal.apk
+```
+
+`--apk` verifies that the file is a non-empty APK archive and attaches it
+unchanged to the GitHub release, next to the Flatpak bundle. The release
+script does not build or sign the APK; run the Flutter build and verify it on
+a device first.
 
 ## Signing key
 

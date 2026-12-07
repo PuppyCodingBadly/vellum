@@ -2,6 +2,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../core/platform.dart';
 import 'theme.dart';
 
 /// Picks a library directory; injectable so tests avoid the platform dialog.
@@ -197,24 +198,27 @@ class _PreferencesDialogState extends State<PreferencesDialog> {
             overflow: TextOverflow.ellipsis,
             style: VellumType.mono(11.5, color: palette.textDim),
           ),
-          trailing: TextButton(
-            onPressed: () => _chooseLibraryDirectory(app),
-            child: const Text('Choose…'),
-          ),
+          trailing: VellumPlatform.supportsDirectoryPicker
+              ? TextButton(
+                  onPressed: () => _chooseLibraryDirectory(app),
+                  child: const Text('Choose…'),
+                )
+              : null,
         ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Import calibre library'),
-          subtitle: const Text(
-            'Add books from a folder containing metadata.db',
+        if (VellumPlatform.supportsDirectoryPicker)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Import calibre library'),
+            subtitle: const Text(
+              'Add books from a folder containing metadata.db',
+            ),
+            trailing: TextButton(
+              onPressed: app.calibreImportRunning
+                  ? null
+                  : () => _importCalibre(app),
+              child: const Text('Import…'),
+            ),
           ),
-          trailing: TextButton(
-            onPressed: app.calibreImportRunning
-                ? null
-                : () => _importCalibre(app),
-            child: const Text('Import…'),
-          ),
-        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Show hidden books'),

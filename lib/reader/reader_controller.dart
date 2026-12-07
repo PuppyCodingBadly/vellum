@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import '../core/db.dart';
 import '../core/ink.dart';
 import '../core/models.dart';
+import '../core/platform.dart';
 import '../formats/dictionary.dart' as dictionary;
 import '../formats/epub.dart';
 import '../formats/mobi.dart';
@@ -776,11 +777,6 @@ class ReaderController extends ChangeNotifier {
   }
 
   String _computeCacheDir() {
-    final env = Platform.environment;
-    final xdg = env['XDG_CACHE_HOME'];
-    final base = (xdg != null && xdg.isNotEmpty)
-        ? xdg
-        : '${env['HOME'] ?? Directory.current.path}/.cache';
     var mtimeNs = 0;
     var size = 0;
     try {
@@ -794,7 +790,7 @@ class ReaderController extends ChangeNotifier {
         .convert(utf8.encode('${book.id}:${book.path}:$mtimeNs:$size'))
         .toString()
         .substring(0, 16);
-    return '$base/vellum/reader/$digest';
+    return '${VellumPlatform.cacheDir}/reader/$digest';
   }
 
   void _loadHighlights() {

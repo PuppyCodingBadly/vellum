@@ -16,9 +16,11 @@ import 'package:path/path.dart' as p;
 import 'core/config.dart';
 import 'core/db.dart';
 import 'core/models.dart';
+import 'core/platform.dart';
 import 'core/sorting.dart';
 import 'fts/indexer.dart';
 import 'import/calibre.dart';
+import 'import/importer.dart';
 import 'metadata/engine.dart';
 import 'plugins/plugin_controller.dart';
 import 'stats/reading_stats.dart';
@@ -329,6 +331,72 @@ class AppState extends ChangeNotifier {
       );
   }
 
+  // --- adding books ---
+
+  bool _addingBooks = false;
+
+  /// True while [addBooksFromDevice] is picking or importing.
+  bool get addingBooks => _addingBooks;
+
+  /// Asks for ebook files and imports them into the current library.
+  ///
+  /// Android's picker hands back a copy in the app cache, which the system may
+  /// evict; those files are moved into `<library>/books` first. A desktop
+  /// picker returns the user's real path, which the library keeps as the
+  /// book's location.
+  Future<void> addBooksFromDevice() async {
+    if (_addingBooks) return;
+    _addingBooks = true;
+    notifyListeners();
+    try {
+      const typeGroup = XTypeGroup(
+        label: 'Ebooks',
+        extensions: ['epub', 'mobi', 'pdf'],
+        mimeTypes: ['application/epub+zip', 'application/pdf'],
+        uniformTypeIdentifiers: [
+          'org.idpf.epub-container',
+          'com.adobe.pdf',
+        ],
+      );
+      final chosen = await openFiles(acceptedTypeGroups: const [typeGroup]);
+      if (chosen.isEmpty) return;
+      var added = 0;
+      for (final file in chosen) {
+        final path = await _stableImportPath(file);
+        added += (await importPath(library, path)).length;
+      }
+      await refresh();
+      showToast(
+        added == 0
+            ? 'Those books are already in the library'
+            : 'Added $added ${added == 1 ? 'book' : 'books'}',
+      );
+    } catch (error) {
+      showToast('Could not add books: $error');
+    } finally {
+      _addingBooks = false;
+      notifyListeners();
+    }
+  }
+
+  /// Returns a path the library may keep: the chosen path on desktop, a copy
+  /// inside the library on a platform whose picker only offers a cache copy.
+  Future<String> _stableImportPath(XFile file) async {
+    if (!VellumPlatform.pickerCopiesFiles) return file.path;
+    final dir = Directory(p.join(library.baseDir, 'books'))
+      ..createSync(recursive: true);
+    final name = p.basename(file.path);
+    var dest = p.join(dir.path, name);
+    for (var n = 1; File(dest).existsSync(); n++) {
+      dest = p.join(
+        dir.path,
+        '${p.basenameWithoutExtension(name)} ($n)${p.extension(name)}',
+      );
+    }
+    await file.saveTo(dest);
+    return dest;
+  }
+
   // --- calibre import ---
 
   bool _calibreImportRunning = false;
@@ -341,6 +409,10 @@ class AppState extends ChangeNotifier {
   Future<void> chooseAndImportCalibre() async {
     if (_calibreImportRunning) {
       showToast('A calibre import is already running');
+      return;
+    }
+    if (!VellumPlatform.supportsDirectoryPicker) {
+      showToast('Calibre import needs a desktop folder picker');
       return;
     }
     // file_selector exposes no dialog title on Linux; the confirmation label

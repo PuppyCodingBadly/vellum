@@ -4,9 +4,10 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:window_manager/window_manager.dart';
 
 import '../app_state.dart';
+import '../core/platform.dart';
+import '../core/windowing.dart';
 import 'library_page.dart';
 import 'plugins_page.dart';
 import 'preferences_dialog.dart';
@@ -59,21 +60,14 @@ class HomePageState extends State<HomePage> {
   ///
   /// Installed app-wide by `main.dart` as F11 so it also works on pushed
   /// routes; the menu calls it directly.
-  Future<void> toggleFullscreen() async {
-    try {
-      final fullScreen = await windowManager.isFullScreen();
-      await windowManager.setFullScreen(!fullScreen);
-    } catch (error) {
-      debugPrint('Vellum: fullscreen toggle failed: $error');
-    }
-  }
+  Future<void> toggleFullscreen() => VellumWindow.toggleFullscreen();
 
   /// Quits the application.
   ///
   /// Installed app-wide by `main.dart` as Ctrl+Q; the menu calls it directly.
   Future<void> quit() async {
     try {
-      await windowManager.destroy();
+      await VellumWindow.quit();
     } catch (error) {
       debugPrint('Vellum: quit failed: $error');
     }
@@ -81,7 +75,7 @@ class HomePageState extends State<HomePage> {
 
   Future<void> _closeWindow() async {
     try {
-      await windowManager.close();
+      await VellumWindow.close();
     } catch (error) {
       debugPrint('Vellum: close failed: $error');
     }
@@ -92,7 +86,7 @@ class HomePageState extends State<HomePage> {
       context: context,
       builder: (context) => const AboutDialog(
         applicationName: 'Vellum',
-        applicationVersion: '0.2.4',
+        applicationVersion: '0.5.0',
         applicationLegalese: 'GPL-3.0',
         children: [Text('A calibre-like ebook library manager.')],
       ),
@@ -101,6 +95,8 @@ class HomePageState extends State<HomePage> {
 
   void _onMenuSelected(String action, AppState state) {
     switch (action) {
+      case 'add-books':
+        unawaited(state.addBooksFromDevice());
       case 'preferences':
         showDialog<void>(
           context: context,
@@ -123,12 +119,17 @@ class HomePageState extends State<HomePage> {
 
   List<PopupMenuEntry<String>> _menuItems(AppState state) => [
     const PopupMenuItem<String>(
+      value: 'add-books',
+      child: Text('Add Books…'),
+    ),
+    if (VellumPlatform.supportsDirectoryPicker)
+      const PopupMenuItem<String>(
+        value: 'import',
+        child: Text('Import Calibre Library…'),
+      ),
+    const PopupMenuItem<String>(
       value: 'preferences',
       child: Text('Preferences…'),
-    ),
-    const PopupMenuItem<String>(
-      value: 'import',
-      child: Text('Import Calibre Library…'),
     ),
     PopupMenuItem<String>(
       value: 'hidden',
@@ -145,13 +146,17 @@ class HomePageState extends State<HomePage> {
         ],
       ),
     ),
-    const PopupMenuItem<String>(
+    PopupMenuItem<String>(
       value: 'fullscreen',
-      child: Text('Fullscreen (F11)'),
+      child: Text(
+        VellumPlatform.isDesktop ? 'Fullscreen (F11)' : 'Fullscreen',
+      ),
     ),
     const PopupMenuItem<String>(value: 'about', child: Text('About Vellum')),
-    const PopupMenuItem<String>(value: 'close', child: Text('Close Window')),
-    const PopupMenuItem<String>(value: 'quit', child: Text('Quit')),
+    if (VellumPlatform.isDesktop)
+      const PopupMenuItem<String>(value: 'close', child: Text('Close Window')),
+    if (VellumPlatform.isDesktop)
+      const PopupMenuItem<String>(value: 'quit', child: Text('Quit')),
   ];
 
   Widget _menuButton(AppState state, {bool expanded = false}) {

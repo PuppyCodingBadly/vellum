@@ -10,12 +10,13 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:window_manager/window_manager.dart';
 
 import '../app_state.dart';
 import '../core/gestures.dart';
 import '../core/ink.dart';
 import '../core/models.dart';
+import '../core/platform.dart';
+import '../core/windowing.dart';
 import '../formats/annotated_pdf.dart';
 import '../formats/pdf_reflow.dart';
 import '../reader/document_model.dart';
@@ -575,6 +576,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   bool _canExportAnnotatedPdf(ReaderController controller) =>
+      VellumPlatform.isDesktop &&
       controller.isPdf &&
       !controller.pdfReflow &&
       controller.pageInkStrokes().isNotEmpty;
@@ -710,14 +712,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _appState?.showToast('Page text copied');
   }
 
-  Future<void> _toggleFullscreen() async {
-    try {
-      final fullscreen = await windowManager.isFullScreen();
-      await windowManager.setFullScreen(!fullscreen);
-    } catch (_) {
-      // Window management is unavailable outside a desktop window.
-    }
-  }
+  Future<void> _toggleFullscreen() => VellumWindow.toggleFullscreen();
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {

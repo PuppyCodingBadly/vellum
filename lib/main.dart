@@ -10,12 +10,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:window_manager/window_manager.dart';
 
 import 'app_state.dart';
 import 'core/config.dart';
 import 'core/crash_log.dart';
 import 'core/db.dart';
+import 'core/platform.dart';
+import 'core/windowing.dart';
 import 'fts/indexer.dart';
 import 'metadata/engine.dart';
 import 'metadata/sources/google_books.dart';
@@ -30,6 +31,8 @@ import 'ui/theme.dart';
 
 /// Boots the services and starts the Flutter application.
 Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await VellumPlatform.initialize();
   final dataDir = VellumConfig.dataDir();
   final crashLog = CrashLog(Directory(dataDir));
 
@@ -43,7 +46,6 @@ Future<void> main() async {
 
 /// Builds the services and runs the UI, reporting failures to [crashLog].
 Future<void> _start(String dataDir, CrashLog crashLog) async {
-  WidgetsFlutterBinding.ensureInitialized();
   installCrashHandlers(crashLog);
 
   final environment = Platform.environment;
@@ -52,21 +54,10 @@ Future<void> _start(String dataDir, CrashLog crashLog) async {
     'software_gl=${environment['LIBGL_ALWAYS_SOFTWARE'] ?? 'off'}',
   );
 
-  await windowManager.ensureInitialized();
+  await VellumWindow.initialize();
   unawaited(
-    windowManager.waitUntilReadyToShow(
-      const WindowOptions(
-        title: 'Vellum',
-        size: Size(1100, 750),
-        minimumSize: Size(480, 600),
-        center: true,
-        titleBarStyle: TitleBarStyle.normal,
-      ),
-      () async {
-        await windowManager.show();
-        await windowManager.focus();
-        crashLog.stage('window-ready');
-      },
+    VellumWindow.show(
+      onReady: () => crashLog.stage('window-ready'),
     ),
   );
 
@@ -99,14 +90,16 @@ Future<void> _start(String dataDir, CrashLog crashLog) async {
     ..registerSource(Inventaire());
 
   final plugins = PluginController(pluginDir: pluginDir);
-  unawaited(() async {
-    try {
-      await plugins.start();
-    } catch (error, stackTrace) {
-      crashLog.recordError('plugins-start', error, stackTrace);
-      debugPrint('Vellum: plugin sidecar failed to start: $error');
-    }
-  }());
+  if (VellumPlatform.supportsPlugins) {
+    unawaited(() async {
+      try {
+        await plugins.start();
+      } catch (error, stackTrace) {
+        crashLog.recordError('plugins-start', error, stackTrace);
+        debugPrint('Vellum: plugin sidecar failed to start: $error');
+      }
+    }());
+  }
 
   final fts = FtsIndexer(library);
   final stats = ReadingStatsTracker(library);

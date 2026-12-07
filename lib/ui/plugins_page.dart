@@ -2,6 +2,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../core/platform.dart';
 import '../plugins/plugin_controller.dart' show PluginInfo;
 import 'theme.dart';
 
@@ -32,6 +33,7 @@ class _PluginsPageState extends State<PluginsPage> {
   /// Loads the plugins installed in the data directory.  A sidecar failure is
   /// kept and rendered as an error state with a retry, never as "no plugins".
   Future<void> _startPlugins(AppState appState) async {
+    if (!VellumPlatform.supportsPlugins) return;
     String? error;
     try {
       await appState.plugins.start();
@@ -86,10 +88,13 @@ class _PluginsPageState extends State<PluginsPage> {
         final palette = context.palette;
         final metadata = appState.plugins.metadataPlugins();
         final stores = appState.plugins.storePlugins();
+        final bool supported = VellumPlatform.supportsPlugins;
         final isEmpty = metadata.isEmpty && stores.isEmpty;
         final Widget body;
         final startError = _startError;
-        if (startError != null && isEmpty) {
+        if (!supported) {
+          body = _unavailable(palette);
+        } else if (startError != null && isEmpty) {
           // Nothing loaded: the failure is the whole story, never "no plugins".
           body = _failure(palette, startError);
         } else if (isEmpty) {
@@ -140,11 +145,12 @@ class _PluginsPageState extends State<PluginsPage> {
                           ),
                         ),
                         const SizedBox(width: VellumSpace.md),
-                        FilledButton.icon(
-                          onPressed: _adding ? null : _addPlugin,
-                          icon: const Icon(Icons.add, size: 17),
-                          label: const Text('Add Plugin…'),
-                        ),
+                        if (supported)
+                          FilledButton.icon(
+                            onPressed: _adding ? null : _addPlugin,
+                            icon: const Icon(Icons.add, size: 17),
+                            label: const Text('Add Plugin…'),
+                          ),
                       ],
                     ),
                     const SizedBox(height: VellumSpace.lg),
@@ -237,6 +243,18 @@ class _PluginsPageState extends State<PluginsPage> {
     icon: Icons.extension_outlined,
     title: 'No Plugins Installed',
     description: 'Add a plugin archive (.zip) to extend Vellum.',
+  );
+
+  /// Android has no Python interpreter, so the calibre-compatible sidecar
+  /// cannot run; plugins are a desktop feature.
+  Widget _unavailable(VellumPalette palette) => _status(
+    palette,
+    icon: Icons.desktop_windows_outlined,
+    title: 'Plugins Are a Desktop Feature',
+    description:
+        'Vellum plugins run calibre Python code in a bundled sidecar, which '
+        'Android cannot start. Metadata search still works from the built-in '
+        'sources.',
   );
 
   Widget _failure(VellumPalette palette, String message) {
