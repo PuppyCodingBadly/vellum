@@ -19,7 +19,7 @@ Updates: `flatpak update io.github.vellum.Vellum`.
 
 ### Android
 
-Download `vellum-0.5.0-universal.apk` from the
+Download `vellum-0.5.1-universal.apk` from the
 [latest release](https://github.com/PuppyCodingBadly/vellum/releases/latest)
 and open it on the device. Android 7.0 or newer is required; no storage
 permission is asked for. See [docs/android.md](docs/android.md) for the build,

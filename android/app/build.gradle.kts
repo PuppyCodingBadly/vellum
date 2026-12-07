@@ -64,3 +64,11 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Package SQLite with the APK. The Flutter plugin that normally supplies
+    // this also builds a copy for desktop, whose symbols conflict with the
+    // system library the app opens on Linux; depending on the AAR keeps it
+    // Android-only.
+    implementation("eu.simonbinder:sqlite3-native-library:3.52.0")
+}

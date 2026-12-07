@@ -81,6 +81,7 @@ Future<void> _start(String dataDir, CrashLog crashLog) async {
     pendingToast = 'Could not open $configuredPath; using the default library';
     library = Library(p.join(dataDir, 'library.db'));
   }
+  crashLog.stage('library-ready');
 
   final engine = MetadataEngine()
     ..registerSource(GoogleBooks())
