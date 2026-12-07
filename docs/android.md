@@ -58,6 +58,14 @@ Keep the keystore and passwords out of the repository. Every later APK must be
 signed with the same key for `adb install -r` and Android's update flow to
 accept it.
 
+## SQLite
+
+Android bundles SQLite through
+`eu.simonbinder:sqlite3-native-library:3.52.0`, declared directly in
+`android/app/build.gradle.kts`. The `sqlite3_flutter_libs` plugin is not used:
+it also builds a desktop copy whose exported symbols conflict with the system
+SQLite the app opens on Linux, which crashed the Linux build at startup.
+
 ## PDFium
 
 PDF pages are rendered by PDFium. The prebuilt Android libraries come from
