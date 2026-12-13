@@ -1,7 +1,5 @@
 # Vellum
 
-> **Contributors/agents: see [ACTION_PLAN.md](ACTION_PLAN.md) — the prioritized, executable improvement plan for this repo.**
-
 Vellum is a calibre-inspired ebook library manager for Linux desktop and
 Android. It keeps the catalogue in a local SQLite database, reads EPUB, MOBI,
 and PDF books, and looks up metadata and covers from several online sources.
@@ -24,7 +22,6 @@ Download `vellum-0.6.0-universal.apk` from the
 and open it on the device. Android 7.0 or newer is required; no storage
 permission is asked for. See [docs/android.md](docs/android.md) for the build,
 signing and platform differences.
-
 
 ## Features
 
@@ -127,17 +124,20 @@ curl -sSL https://github.com/bblanchon/pdfium-binaries/releases/latest/download/
 
 ### Flatpak
 
-The Flatpak packages a prebuilt Linux release bundle, so the Flatpak build
-itself does not need the Flutter SDK or network access:
+Build and export a local Flatpak repository with:
 
 ```sh
 ./tool/build-flatpak.sh
 ```
 
-This runs `flutter build linux --release`, stages `build/`, `sidecar/`, and
-`data/` into `flatpak/`, and exports a signed local repository under
-`build/flatpak-repo`. Set `FLATPAK_GPG_KEY` and `FLATPAK_GPG_HOME` to sign a
-repository for publishing.
+The script builds the Flutter Linux bundle, stages it with `sidecar/` and
+`data/`, then packages it with Flatpak Builder. It requires Flutter, Flatpak,
+Flatpak Builder, and network access to fetch uncached Dart packages and build
+sources. Set `FLATPAK_GPG_KEY` and `FLATPAK_GPG_HOME` to sign the local
+repository.
+
+For a signed release and publication to the Flatpak repository and GitHub, use
+[`tool/release.sh`](docs/releasing.md).
 
 ## Tests
 
@@ -174,6 +174,11 @@ local Python sidecar (`sidecar/main.py`) and exposed to Dart over JSON-RPC on
 stdio. Install them from the Plugins page. Calibre GUI action plugins are not
 supported. The Flatpak bundles the libraries common metadata and store plugins
 import (`lxml`, `six`, `beautifulsoup4`, `html5lib`, `requests`).
+
+## Contributing
+
+See [ACTION_PLAN.md](ACTION_PLAN.md) for prioritized project work and
+[docs/releasing.md](docs/releasing.md) for the release process.
 
 ## Project layout
 
