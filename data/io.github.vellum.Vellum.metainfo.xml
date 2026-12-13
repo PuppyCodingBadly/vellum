@@ -25,6 +25,13 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.6.0" date="2026-12-13">
+      <description>
+        <p>The Linux Flatpak now uses the supported GNOME 51 runtime and
+        Python 3.14-compatible calibre plugin dependencies, resolving the
+        GNOME 49 end-of-life runtime warning.</p>
+      </description>
+    </release>
     <release version="0.5.1" date="2026-12-06">
       <description>
         <p>Vellum now runs on Android. The library, EPUB, MOBI and PDF

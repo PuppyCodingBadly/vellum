@@ -162,7 +162,7 @@
 
 ### T4.5 Get binaries out of git; tighten sandbox
 - **Target:** `flatpak/io.github.vellum.Vellum.yml:24-25,32-46`, `flatpak/libpdfium.so`, `flatpak/wheels/`, `.gitignore`
-- **Current:** 14 MB of committed binaries (7.7 MB pdfium, 12 wheels incl. 5.1 MB lxml, cp313-only); full clone took 300s+; wheels hard-couple to GNOME 49's Python 3.13; `--filesystem=home:ro` exposes all of $HOME (incl. ~/.ssh) to plugin code.
+- **Current:** 14 MB of committed binaries (7.7 MB pdfium, 12 wheels incl. 5.1 MB lxml and two CP314-only wheels); full clone took 300s+; wheels hard-couple to GNOME 51's Python 3.14; `--filesystem=home:ro` exposes all of $HOME (incl. ~/.ssh) to plugin code.
 - **Change:** Replace wheels with manifest `type: file` sources (upstream PyPI URL + sha256, generated per-runtime via `flatpak-pip-generator`); fetch pdfium in `tool/build-flatpak.sh` from the pinned bblanchon release (`flatpak/PDFIUM-VERSION`) with sha256 check; drop `home:ro` (rely on document portal via `file_selector`; keep `xdg-documents`). Do NOT rewrite git history in this pass — note it as a follow-up decision for the owner.
 - **Acceptance:** Manifest builds offline after fetch; `git ls-files` shows no `.so`/`.whl`; sandboxed app still opens a calibre library via the file picker.
 

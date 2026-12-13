@@ -10,7 +10,7 @@
 
 app-id: io.github.vellum.Vellum
 runtime: org.gnome.Platform
-runtime-version: "49"
+runtime-version: "51"
 sdk: org.gnome.Sdk
 command: vellum
 
@@ -31,7 +31,7 @@ finish-args:
 
 modules:
   # Calibre plugins import third-party libraries that the GNOME runtime does
-  # not ship.  These wheels are unpacked into /app/lib/python3.13/site-packages
+  # not ship.  These wheels are unpacked into /app/lib/python3.14/site-packages
   # so the sidecar can load real calibre metadata-source and store plugins.
   - name: python3-calibre-plugin-deps
     buildsystem: simple
@@ -44,7 +44,7 @@ modules:
         charset_normalizer==3.5.2
     sources:
       - type: file
-        path: wheels/lxml-6.0.2-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+        path: wheels/lxml-6.0.2-cp314-cp314-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl
       - type: file
         path: wheels/six-1.17.0-py2.py3-none-any.whl
       - type: file
@@ -66,7 +66,7 @@ modules:
       - type: file
         path: wheels/urllib3-2.8.0-py3-none-any.whl
       - type: file
-        path: wheels/charset_normalizer-3.5.2-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+        path: wheels/charset_normalizer-3.5.2-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
 
   # Scanned PDF pages have no text layer; the reader sends the page raster to
   # Tesseract and reflows its word boxes. Only the English model is bundled;
