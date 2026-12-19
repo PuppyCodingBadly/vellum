@@ -7,12 +7,14 @@
 /// state changes.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
+import 'core/catalog_query_worker.dart';
 import 'core/config.dart';
 import 'core/db.dart';
 import 'core/models.dart';
@@ -43,6 +45,10 @@ class AppState extends ChangeNotifier {
   /// Detaches from the plugin controller and shuts the sidecar down.
   @override
   void dispose() {
+    _disposed = true;
+    _refreshVersion++;
+    _catalogQueryWorker?.dispose();
+    _appearanceNotifier.dispose();
     plugins.removeListener(notifyListeners);
     plugins.dispose();
     library.close();
@@ -66,6 +72,23 @@ class AppState extends ChangeNotifier {
   /// Root scaffold messenger used by [showToast]; installed on `MaterialApp`.
   final GlobalKey<ScaffoldMessengerState> messengerKey =
       GlobalKey<ScaffoldMessengerState>();
+
+  final ChangeNotifier _appearanceNotifier = ChangeNotifier();
+  CatalogQueryWorker? _catalogQueryWorker;
+  int _refreshVersion = 0;
+  int _libraryRevision = 0;
+  bool _disposed = false;
+  bool _libraryLoading = false;
+
+  /// Bumped whenever [refresh] publishes a new database view. Pages that cache
+  /// data derived from library tables compare it to know when to re-query.
+  int get libraryRevision => _libraryRevision;
+
+  /// Notifies only when MaterialApp theme inputs change.
+  Listenable get appearanceListenable => _appearanceNotifier;
+
+  /// Whether the first catalogue result is still being read.
+  bool get libraryLoading => _libraryLoading;
 
   /// `~/.local/share/vellum` (XDG-aware).
   String get dataDir => VellumConfig.dataDir();
@@ -100,12 +123,71 @@ class AppState extends ChangeNotifier {
 
   /// Re-queries the database with the current query, sort and hidden filter,
   /// and caches the derived full-text hits for the page to render.
+  ///
+  /// Queries run on the background catalogue worker whenever it is warm, so a
+  /// search or sort change never blocks the UI isolate. While the worker is
+  /// still starting (or when it cannot be used) the same query runs inline,
+  /// which keeps the first frame and tests deterministic.
   Future<void> refresh() async {
+    if (_disposed) return;
+    final version = ++_refreshVersion;
+    _libraryRevision++;
     final includeHidden = showHidden;
     final query = searchQuery.trim();
+    if (books.isEmpty && !_libraryLoading) {
+      _libraryLoading = true;
+      notifyListeners();
+    }
+    final worker = _catalogueWorker();
+    if (worker != null && worker.isReady) {
+      try {
+        final result = await worker.query(
+          text: query,
+          includeHidden: includeHidden,
+          sortKey: sortKey,
+        );
+        if (_disposed ||
+            version != _refreshVersion ||
+            !identical(worker, _catalogQueryWorker)) {
+          return;
+        }
+        books = result.books;
+        _contentHits = _contentHitsFromWorker(result);
+        _libraryLoading = false;
+        notifyListeners();
+        return;
+      } catch (_) {
+        if (_disposed || version != _refreshVersion) return;
+        // The worker connection broke; run this query inline and let the next
+        // refresh start a fresh worker.
+        _catalogQueryWorker?.dispose();
+        _catalogQueryWorker = null;
+      }
+    }
+    _refreshSynchronously(query, includeHidden);
+    if (_disposed || version != _refreshVersion) return;
+    _libraryLoading = false;
+    notifyListeners();
+  }
+
+  /// The worker bound to the current library, warming one up on first use
+  /// unless the library is in memory (which cannot be shared across isolates).
+  CatalogQueryWorker? _catalogueWorker() {
+    if (library.path == ':memory:') return null;
+    final existing = _catalogQueryWorker;
+    if (existing != null) return existing;
+    final worker = CatalogQueryWorker(library.path);
+    _catalogQueryWorker = worker;
+    // A failed start leaves the worker not ready, so refreshes keep using the
+    // inline path; the error needs no further handling.
+    unawaited(worker.warmUp().then<void>((_) {}, onError: (Object _) {}));
+    return worker;
+  }
+
+  void _refreshSynchronously(String query, bool includeHidden) {
     final found = query.isEmpty
         ? library.allBooks(includeHidden: includeHidden)
-        : library.search(searchQuery, includeHidden: includeHidden);
+        : library.search(query, includeHidden: includeHidden);
     books = sortBooks(found, key: sortKey);
     if (query.isEmpty) {
       _contentHits = const <ContentHit>[];
@@ -115,7 +197,35 @@ class AppState extends ChangeNotifier {
       final visible = library.allBooks(includeHidden: includeHidden);
       _contentHits = _searchBookText(query, visible);
     }
-    notifyListeners();
+  }
+
+  List<ContentHit> _contentHitsFromWorker(CatalogQueryResult result) {
+    final byId = <int, Book>{
+      for (final book in result.books)
+        if (book.id != null) book.id!: book,
+      for (final book in result.contentBooks)
+        if (book.id != null) book.id!: book,
+    };
+    final hits = <ContentHit>[];
+    for (final row in result.contentRows) {
+      final id = row['book_id'];
+      if (id is! int) continue;
+      final book = byId[id];
+      if (book == null) continue;
+      final chapter = row['chapter'];
+      hits.add(
+        ContentHit(
+          book: book,
+          chapter: chapter is int ? chapter : int.tryParse('$chapter'),
+          chapterTitle: (row['title'] ?? '').toString(),
+          snippet: (row['snippet'] ?? '')
+              .toString()
+              .replaceAll('<b>', '')
+              .replaceAll('</b>', ''),
+        ),
+      );
+    }
+    return hits;
   }
 
   /// Resolves FTS rows to visible books, keeping only hits whose book is in
@@ -223,7 +333,11 @@ class AppState extends ChangeNotifier {
       return 'Cannot use that directory: $error';
     }
     final previous = library;
+    _refreshVersion++;
+    _catalogQueryWorker?.dispose();
+    _catalogQueryWorker = null;
     library = opened;
+    _libraryLoading = true;
     previous.close();
     // Rebind services to the new library so searches and stats hit the new
     // database instead of the replaced one.
@@ -256,7 +370,9 @@ class AppState extends ChangeNotifier {
   /// Persists `color_scheme` (`system`|`light`|`dark`).
   void setColorScheme(String scheme) {
     if (!const {'system', 'light', 'dark'}.contains(scheme)) return;
+    if (config.getString('color_scheme') == scheme) return;
     config.set('color_scheme', scheme);
+    _appearanceNotifier.notifyListeners();
     notifyListeners();
   }
 
@@ -264,7 +380,9 @@ class AppState extends ChangeNotifier {
   void setAccentColor(String accent) {
     final value = accent.trim();
     if (value.isEmpty) return;
+    if (config.getString('accent_color') == value) return;
     config.set('accent_color', value);
+    _appearanceNotifier.notifyListeners();
     notifyListeners();
   }
 
@@ -353,10 +471,7 @@ class AppState extends ChangeNotifier {
         label: 'Ebooks',
         extensions: ['epub', 'mobi', 'pdf'],
         mimeTypes: ['application/epub+zip', 'application/pdf'],
-        uniformTypeIdentifiers: [
-          'org.idpf.epub-container',
-          'com.adobe.pdf',
-        ],
+        uniformTypeIdentifiers: ['org.idpf.epub-container', 'com.adobe.pdf'],
       );
       final chosen = await openFiles(acceptedTypeGroups: const [typeGroup]);
       if (chosen.isEmpty) return;

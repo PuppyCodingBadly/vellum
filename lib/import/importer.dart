@@ -1,13 +1,19 @@
 /// Import ebook files into a Library.
 ///
 /// Ports `vellum/core/importer.py` (function `_read_epub`, `_find_cover`,
-/// `import_path`). Synchronous internally; [importPath] is an async wrapper.
+/// `import_path`). For file-backed libraries the whole import — directory
+/// scan, symlink resolution, archive parsing and database writes — runs on a
+/// worker isolate with its own connection, so importing a large folder never
+/// blocks the UI isolate. In-memory libraries (test fixtures) import on the
+/// caller, parsing each epub on a one-shot isolate.
 ///
 /// A file's canonical path is its source id, so importing the same file twice
 /// (directly or through a directory scan) updates nothing and adds one row.
 library;
 
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
@@ -19,32 +25,68 @@ import '../formats/epub.dart';
 
 /// File extensions (lowercase, with dot) that [importPath] accepts.
 const supportedExtensions = {'.epub', '.mobi', '.pdf'};
+const int _maxImportBytes = 512 << 20;
 
 const _dcNamespace = 'http://purl.org/dc/elements/1.1/';
+
+/// A book was skipped because processing it would exceed the memory budget.
+class BookTooLargeException implements Exception {
+  const BookTooLargeException(this.path);
+
+  final String path;
+
+  @override
+  String toString() => 'Book exceeds the 512 MiB import limit: $path';
+}
+
+/// Parses one epub on the calling isolate; plain-data result, so it can run
+/// either on the import worker or inside a one-shot isolate for the
+/// in-memory fallback.
+typedef _ReadEpub =
+    Future<(_EpubMeta, (String, List<int>)?)> Function(String path);
 
 /// Import a file or directory (recursively) into the library.
 ///
 /// Returns the ids of the newly added books; files whose source id is already
 /// in the library are skipped.
-Future<List<int>> importPath(Library library, String path) async =>
-    _importPath(library, path);
+Future<List<int>> importPath(Library library, String path) {
+  if (library.path == ':memory:') {
+    return _importPath(library, path, readEpub: _readEpub);
+  }
+  final libraryPath = library.path;
+  return Isolate.run(() async {
+    final worker = Library(libraryPath, ownsSchema: false);
+    try {
+      return await _importPath(
+        worker,
+        path,
+        readEpub: (epubPath) async => _readEpubOnWorker(epubPath),
+      );
+    } finally {
+      worker.close();
+    }
+  }, debugName: 'vellum-import');
+}
 
-List<int> _importPath(Library library, String path) {
-  final type = FileSystemEntity.typeSync(path);
+Future<List<int>> _importPath(
+  Library library,
+  String path, {
+  required _ReadEpub readEpub,
+}) async {
+  final type = await FileSystemEntity.type(path);
   final ext = p.extension(path).toLowerCase();
   final List<File> files;
   if (type == FileSystemEntityType.directory) {
-    files =
-        Directory(path)
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where(
-              (f) => supportedExtensions.contains(
-                p.extension(f.path).toLowerCase(),
-              ),
-            )
-            .toList()
-          ..sort((a, b) => a.path.compareTo(b.path));
+    files = <File>[];
+    await for (final entity in Directory(path).list(recursive: true)) {
+      if (entity is File &&
+          supportedExtensions.contains(
+            p.extension(entity.path).toLowerCase(),
+          )) {
+        files.add(entity);
+      }
+    }
+    files.sort((a, b) => a.path.compareTo(b.path));
   } else if (type == FileSystemEntityType.file &&
       supportedExtensions.contains(ext)) {
     files = [File(path)];
@@ -53,22 +95,33 @@ List<int> _importPath(Library library, String path) {
   }
 
   final ids = <int>[];
+  BookTooLargeException? tooLarge;
   for (final file in files) {
     try {
-      final id = _importFile(library, file);
+      final id = await _importFile(library, file, readEpub: readEpub);
       if (id != null) ids.add(id);
+    } on BookTooLargeException catch (error) {
+      tooLarge ??= error;
     } catch (_) {
       // A single unreadable file must not abort the import.
       continue;
     }
   }
+  if (ids.isEmpty && tooLarge != null) throw tooLarge;
   return ids;
 }
 
 /// Import [file]; null when its source id is already in [library].
-int? _importFile(Library library, File file) {
+Future<int?> _importFile(
+  Library library,
+  File file, {
+  required _ReadEpub readEpub,
+}) async {
   final sourceId = 'file:${_realPath(file.path)}';
   if (library.findBySourceId(sourceId) != null) return null;
+  if (await file.length() > _maxImportBytes) {
+    throw BookTooLargeException(file.path);
+  }
 
   final ext = p.extension(file.path).toLowerCase();
   final stem = p.basenameWithoutExtension(file.path);
@@ -82,7 +135,7 @@ int? _importFile(Library library, File file) {
   (String, List<int>)? cover;
   if (ext == '.epub') {
     try {
-      final (meta, foundCover) = _readEpub(file);
+      final (meta, foundCover) = await readEpub(file.path);
       if (meta.title.isNotEmpty) title = meta.title;
       authors = meta.authors;
       isbn = meta.isbn;
@@ -111,7 +164,7 @@ int? _importFile(Library library, File file) {
   final bookId = library.addBook(book);
   if (cover != null) {
     try {
-      book.coverPath = _storeCover(library, bookId, cover);
+      book.coverPath = await _storeCover(library, bookId, cover);
       library.updateBook(book);
     } catch (_) {
       // A failed cover write keeps the book without a cover.
@@ -130,12 +183,16 @@ String _realPath(String path) {
   }
 }
 
-String _storeCover(Library library, int bookId, (String, List<int>) cover) {
+Future<String> _storeCover(
+  Library library,
+  int bookId,
+  (String, List<int>) cover,
+) async {
   final (ext, data) = cover;
-  final coversDir = Directory(p.join(library.baseDir, 'covers'))
-    ..createSync(recursive: true);
+  final coversDir = Directory(p.join(library.baseDir, 'covers'));
+  await coversDir.create(recursive: true);
   final dest = p.join(coversDir.path, '$bookId.$ext');
-  File(dest).writeAsBytesSync(data);
+  await File(dest).writeAsBytes(data);
   return dest;
 }
 
@@ -160,7 +217,53 @@ class _EpubMeta {
 }
 
 /// Parse an epub, returning (metadata, (cover_ext, cover_bytes)?).
-(_EpubMeta, (String, List<int>)?) _readEpub(File file) {
+///
+/// One-shot isolate used only by the in-memory fallback; the file-backed
+/// worker imports call [_readEpubOnWorker] directly on their own isolate.
+Future<(_EpubMeta, (String, List<int>)?)> _readEpub(String path) async {
+  final result = await Isolate.run(() {
+    final (meta, cover) = _readEpubOnWorker(path);
+    final transferableCover = cover == null
+        ? null
+        : TransferableTypedData.fromList([
+            cover.$2 is Uint8List
+                ? cover.$2 as Uint8List
+                : Uint8List.fromList(cover.$2),
+          ]);
+    return <String, Object?>{
+      'title': meta.title,
+      'authors': meta.authors,
+      'isbn': meta.isbn,
+      'language': meta.language,
+      'publisher': meta.publisher,
+      'pubdate': meta.pubdate,
+      'description': meta.description,
+      'coverExtension': cover?.$1,
+      'coverBytes': transferableCover,
+    };
+  }, debugName: 'vellum-epub-import');
+
+  final meta = _EpubMeta()
+    ..title = result['title'] as String
+    ..authors.addAll((result['authors'] as List).cast<String>())
+    ..isbn = result['isbn'] as String
+    ..language = result['language'] as String
+    ..publisher = result['publisher'] as String
+    ..pubdate = result['pubdate'] as String
+    ..description = result['description'] as String;
+  final extension = result['coverExtension'];
+  final bytes = result['coverBytes'];
+  final cover = extension is String && bytes is TransferableTypedData
+      ? (extension, bytes.materialize().asUint8List())
+      : null;
+  return (meta, cover);
+}
+
+(_EpubMeta, (String, List<int>)?) _readEpubOnWorker(String path) {
+  final file = File(path);
+  if (file.lengthSync() > 512 << 20) {
+    throw const FormatException('Book exceeds the 512 MiB import limit');
+  }
   final access = ArchiveAccess(
     ZipDecoder().decodeBytes(file.readAsBytesSync()),
   );

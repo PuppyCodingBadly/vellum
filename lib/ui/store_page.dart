@@ -174,97 +174,92 @@ class _StorePageState extends State<StorePage> {
   @override
   Widget build(BuildContext context) {
     final appState = AppState.of(context);
-    return ListenableBuilder(
-      listenable: appState,
-      builder: (context, _) {
-        final palette = context.palette;
-        final stores = appState.plugins.storePlugins();
-        if (stores.isEmpty) {
-          return _StatusPage(
-            icon: Icons.download_outlined,
-            title: 'No store plugins',
-            description: 'Add a calibre store plugin zip from the Plugins page',
-          );
-        }
-        final selected = _effectiveStore(stores);
-        return ColoredBox(
-          color: palette.background,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _header(palette),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  VellumSpace.xl,
-                  0,
-                  VellumSpace.xl,
-                  VellumSpace.md,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _query,
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: (_) => _search(appState),
-                        decoration: const InputDecoration(
-                          hintText: 'Search stores…',
-                          prefixIcon: Icon(Icons.search, size: 18),
-                        ),
-                      ),
+    final palette = context.palette;
+    final stores = appState.plugins.storePlugins();
+    if (stores.isEmpty) {
+      return _StatusPage(
+        icon: Icons.download_outlined,
+        title: 'No store plugins',
+        description: 'Add a calibre store plugin zip from the Plugins page',
+      );
+    }
+    final selected = _effectiveStore(stores);
+    return ColoredBox(
+      color: palette.background,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _header(palette),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              VellumSpace.xl,
+              0,
+              VellumSpace.xl,
+              VellumSpace.md,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _query,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _search(appState),
+                    decoration: const InputDecoration(
+                      hintText: 'Search stores…',
+                      prefixIcon: Icon(Icons.search, size: 18),
                     ),
-                    if (stores.length > 1) ...[
-                      const SizedBox(width: VellumSpace.xs),
-                      DropdownButton<String>(
-                        value: selected,
-                        borderRadius: VellumRadius.largeAll,
-                        dropdownColor: palette.surface,
-                        style: VellumType.ui(12.5, color: palette.textDim),
-                        items: [
-                          for (final store in stores)
-                            DropdownMenuItem<String>(
-                              value: store.name,
-                              child: Text(store.name),
-                            ),
-                        ],
-                        onChanged: (value) {
-                          if (value != null) {
-                            setState(() => _selectedStore = value);
-                          }
-                        },
-                      ),
-                    ],
-                    const SizedBox(width: VellumSpace.xs),
-                    FilledButton(
-                      onPressed: _searching ? null : () => _search(appState),
-                      child: const Text('Search'),
-                    ),
-                    const SizedBox(width: VellumSpace.sm),
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: _searching
-                          ? const CircularProgressIndicator(strokeWidth: 2)
-                          : null,
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    VellumSpace.xl,
-                    0,
-                    VellumSpace.xl,
-                    VellumSpace.xl,
                   ),
-                  child: _buildResults(_resultsStore ?? selected),
                 ),
-              ),
-            ],
+                if (stores.length > 1) ...[
+                  const SizedBox(width: VellumSpace.xs),
+                  DropdownButton<String>(
+                    value: selected,
+                    borderRadius: VellumRadius.largeAll,
+                    dropdownColor: palette.surface,
+                    style: VellumType.ui(12.5, color: palette.textDim),
+                    items: [
+                      for (final store in stores)
+                        DropdownMenuItem<String>(
+                          value: store.name,
+                          child: Text(store.name),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => _selectedStore = value);
+                      }
+                    },
+                  ),
+                ],
+                const SizedBox(width: VellumSpace.xs),
+                FilledButton(
+                  onPressed: _searching ? null : () => _search(appState),
+                  child: const Text('Search'),
+                ),
+                const SizedBox(width: VellumSpace.sm),
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: _searching
+                      ? const CircularProgressIndicator(strokeWidth: 2)
+                      : null,
+                ),
+              ],
+            ),
           ),
-        );
-      },
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                VellumSpace.xl,
+                0,
+                VellumSpace.xl,
+                VellumSpace.xl,
+              ),
+              child: _buildResults(_resultsStore ?? selected),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

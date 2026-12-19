@@ -4,6 +4,8 @@
 /// chrome. Thumbnails are still cached and produced off the UI isolate.
 library;
 
+import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -46,6 +48,13 @@ class BookCover extends StatelessWidget {
 
   static const int _thumbCacheLimit = 500;
 
+  /// How many thumbnails may decode at once. A full grid can ask for dozens;
+  /// bounding the jobs keeps the UI isolate and scroll frames from competing
+  /// with every core at once.
+  static const int _thumbConcurrency = 3;
+  static int _thumbRunning = 0;
+  static final Queue<Completer<void>> _thumbQueue = Queue<Completer<void>>();
+
   static void _trimCache() {
     while (_thumbCache.length >= _thumbCacheLimit) {
       _thumbCache.remove(_thumbCache.keys.first);
@@ -65,12 +74,45 @@ class BookCover extends StatelessWidget {
       return cached;
     }
     _trimCache();
-    final future = Isolate.run(
-      () => thumbPath(dataDir, bookId, coverPath),
-      debugName: 'cover-thumb-$bookId',
-    );
+    final future = _generateThumbnail(dataDir, bookId, coverPath);
     _thumbCache[key] = future;
     return future;
+  }
+
+  static Future<String> _generateThumbnail(
+    String dataDir,
+    int bookId,
+    String coverPath,
+  ) async {
+    await _acquireThumbSlot();
+    try {
+      return await Isolate.run(
+        () => thumbPath(dataDir, bookId, coverPath),
+        debugName: 'cover-thumb-$bookId',
+      );
+    } finally {
+      _releaseThumbSlot();
+    }
+  }
+
+  static Future<void> _acquireThumbSlot() {
+    if (_thumbRunning < _thumbConcurrency) {
+      _thumbRunning++;
+      return Future<void>.value();
+    }
+    final waiter = Completer<void>();
+    _thumbQueue.add(waiter);
+    return waiter.future;
+  }
+
+  static void _releaseThumbSlot() {
+    // Hand the slot straight to the next waiter so the running count stays
+    // accurate even when several jobs finish in the same turn.
+    if (_thumbQueue.isNotEmpty) {
+      _thumbQueue.removeFirst().complete();
+      return;
+    }
+    _thumbRunning--;
   }
 
   /// Drops cached thumbnails for [bookId] (for example after a cover update).

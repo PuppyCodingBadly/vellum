@@ -14,11 +14,10 @@ import '../core/ink.dart';
 import '../core/models.dart';
 import '../core/platform.dart';
 import '../formats/dictionary.dart' as dictionary;
-import '../formats/epub.dart';
-import '../formats/mobi.dart';
 import '../formats/pdf_book.dart';
 import '../formats/pdf_reflow.dart';
 import '../stats/reading_stats.dart';
+import 'book_content_loader.dart';
 import 'document_model.dart';
 
 const double _minFontScale = 0.8;
@@ -27,6 +26,7 @@ const double _minZoom = 1.0;
 const double _maxZoom = 3.0;
 const double _zoomStep = 0.25;
 const int _pdfCacheSize = 3;
+const int _documentCacheSize = 3;
 const Duration _scrollSaveInterval = Duration(seconds: 1);
 
 /// Supported reader formats, in primary-format priority order.
@@ -152,18 +152,23 @@ class ReaderController extends ChangeNotifier {
   final _PdfWorker _pdfWorker;
 
   final List<ReaderItem> _items = <ReaderItem>[];
+  final List<String> _chapterPaths = <String>[];
+  final List<String> _chapterBaseDirectories = <String>[];
   final List<ReaderHighlight> _highlights = <ReaderHighlight>[];
+  final Map<int, DocumentModel> _documentCache = <int, DocumentModel>{};
   final Map<int, Uint8List> _pdfCache = <int, Uint8List>{};
   final Map<int, PdfReflowPage> _pdfReflowCache = <int, PdfReflowPage>{};
 
   int _index = 0;
   int _direction = 0;
   int _documentSerial = 0;
+  int _chapterLoadSerial = 0;
   double _lastFraction = 0.0;
   double? _pendingScrollFraction;
   int? _pendingJumpOffset;
   double _fontScale = 1.0;
   double _zoom;
+  String _chapterRootDirectory = '';
   int _pdfSerial = 0;
   int _pdfReflowSerial = 0;
   bool _pdfPageLoading = false;
@@ -174,13 +179,11 @@ class ReaderController extends ChangeNotifier {
   bool _loaded = false;
   int? _sessionBookId;
   bool _disposed = false;
+  Future<void> _chapterLoadQueue = Future<void>.value();
   String? _cacheDir;
   String? _error;
   bool _loading = true;
   DocumentModel? _document;
-  EpubBook? _epub;
-  MobiBook? _mobi;
-  PdfBook? _pdf;
   DateTime _lastPositionWrite = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _saveTimer;
 
@@ -506,10 +509,11 @@ class ReaderController extends ChangeNotifier {
     await Future<void>.delayed(Duration.zero);
     if (_disposed) return;
     try {
-      _openBook();
+      await _openBook();
+      if (_disposed) return;
       _loadHighlights();
       _restorePosition();
-      _loadCurrentDocument();
+      await _loadCurrentDocument();
       loadInk();
       _loading = false;
       final id = book.id;
@@ -707,8 +711,6 @@ class ReaderController extends ChangeNotifier {
         // Statistics failures must not break navigation away.
       }
     }
-    _pdf?.close();
-    _pdf = null;
     _pdfReflowCache.clear();
     _pdfWorker.dispose();
     super.dispose();
@@ -732,62 +734,49 @@ class ReaderController extends ChangeNotifier {
 
   static final RegExp _wordPattern = RegExp(r"[A-Za-z][A-Za-z'\-]*");
 
-  void _openBook() {
-    if (book.path.isEmpty || !File(book.path).existsSync()) {
+  Future<void> _openBook() async {
+    if (book.path.isEmpty) {
       throw const FormatException('Book file is missing');
     }
-    _cacheDir = _computeCacheDir();
+    final stat = await File(book.path).stat();
+    if (stat.type != FileSystemEntityType.file) {
+      throw const FormatException('Book file is missing');
+    }
+    if (stat.size > maxReaderBookBytes) {
+      throw const FormatException('Book exceeds the 512 MiB reader limit');
+    }
+    _cacheDir = _computeCacheDir(stat);
     switch (_kind) {
       case ReaderFormat.pdf:
-        final pdf = PdfBook(book.path);
-        final count = pdf.pageCount();
-        if (count <= 0) throw const FormatException('PDF has no pages');
-        _pdf = pdf;
-        for (var i = 0; i < count; i++) {
-          String title;
-          try {
-            title = pdf.titleAt(i);
-          } catch (_) {
-            title = 'Page ${i + 1}';
-          }
+        final titles = await _pdfWorker.pageTitles();
+        if (titles.isEmpty) throw const FormatException('PDF has no pages');
+        for (final title in titles) {
           _items.add(ReaderItem(key: '', title: title));
         }
         break;
-      case ReaderFormat.mobi:
-        final mobi = MobiBook(book.path);
-        final sections = mobi.sections();
-        if (sections.isEmpty) throw const FormatException('No sections');
-        _mobi = mobi;
-        mobi.extractTo('$_cacheDir/mobi');
-        for (final section in sections) {
-          _items.add(ReaderItem(key: '', title: section.$2));
-        }
-        break;
       case ReaderFormat.epub:
-        final epub = EpubBook(book.path);
-        final chapters = epub.chapters();
-        if (chapters.isEmpty) throw const FormatException('No chapters');
-        _epub = epub;
-        epub.extractTo(_cacheDir!);
-        for (final chapter in chapters) {
-          _items.add(ReaderItem(key: chapter.$1, title: chapter.$2));
+      case ReaderFormat.mobi:
+        final prepared = await prepareBookContent(
+          path: book.path,
+          cacheDirectory: _cacheDir!,
+          format: _kind.name,
+        );
+        _chapterRootDirectory = prepared.rootDirectory;
+        for (final chapter in prepared.chapters) {
+          _items.add(ReaderItem(key: chapter.key, title: chapter.title));
+          _chapterPaths.add(chapter.path);
+          _chapterBaseDirectories.add(chapter.baseDirectory);
         }
         break;
     }
   }
 
-  String _computeCacheDir() {
-    var mtimeNs = 0;
-    var size = 0;
-    try {
-      final stat = File(book.path).statSync();
-      size = stat.size;
-      mtimeNs = stat.modified.microsecondsSinceEpoch * 1000;
-    } catch (_) {
-      // Missing files fail during open; keep the all-zero signature.
-    }
+  /// Content cache directory keyed by book id, path and the file stat
+  /// already read when opening the book.
+  String _computeCacheDir(FileStat stat) {
+    final mtimeNs = stat.modified.microsecondsSinceEpoch * 1000;
     final digest = sha1
-        .convert(utf8.encode('${book.id}:${book.path}:$mtimeNs:$size'))
+        .convert(utf8.encode('${book.id}:${book.path}:$mtimeNs:${stat.size}'))
         .toString()
         .substring(0, 16);
     return '${VellumPlatform.cacheDir}/reader/$digest';
@@ -847,32 +836,39 @@ class ReaderController extends ChangeNotifier {
     if (fraction > 0) _pendingScrollFraction = fraction;
   }
 
-  void _loadCurrentDocument() {
+  Future<void> _loadCurrentDocument() async {
     if (isPdf) {
       _document = null;
       return;
     }
-    final cacheDir = _cacheDir;
-    if (cacheDir == null) throw const FormatException('No cache directory');
-    final String html;
-    final String baseDirectory;
-    final String rootDirectory;
-    if (_kind == ReaderFormat.epub) {
-      final path = _epub!.chapterFile(cacheDir, _index);
-      html = utf8.decode(File(path).readAsBytesSync(), allowMalformed: true);
-      baseDirectory = File(path).parent.path;
-      rootDirectory = cacheDir;
-    } else {
-      html = _mobi!.sectionHtml(_index);
-      baseDirectory = '$cacheDir/mobi';
-      rootDirectory = baseDirectory;
-    }
-    _document = DocumentModel.fromHtml(
-      html,
-      baseDirectory: baseDirectory,
-      rootDirectory: rootDirectory,
-    );
+    final document = await _parseChapter(_index);
+    _cacheDocument(_index, document);
+    _document = document;
     _documentSerial++;
+  }
+
+  Future<DocumentModel> _parseChapter(int index) async {
+    final path = _chapterPaths[index];
+    if (path.isEmpty) throw const FormatException('Chapter is missing');
+    final baseDirectory = _chapterBaseDirectories[index];
+    final rootDirectory = _chapterRootDirectory;
+    final data = await Isolate.run(
+      () => DocumentModel.parseTransferData(
+        utf8.decode(File(path).readAsBytesSync(), allowMalformed: true),
+        baseDirectory: baseDirectory,
+        rootDirectory: rootDirectory,
+      ),
+      debugName: 'vellum-chapter-$index',
+    );
+    return DocumentModel.fromTransferData(data);
+  }
+
+  void _cacheDocument(int index, DocumentModel document) {
+    _documentCache.remove(index);
+    _documentCache[index] = document;
+    while (_documentCache.length > _documentCacheSize) {
+      _documentCache.remove(_documentCache.keys.first);
+    }
   }
 
   // -- navigation ------------------------------------------------------------
@@ -886,28 +882,77 @@ class ReaderController extends ChangeNotifier {
     _pendingScrollFraction = null;
     _pendingJumpOffset = null;
     _pdfSerial++;
+    final requestSerial = ++_chapterLoadSerial;
     var loaded = true;
+    var loadInBackground = false;
     if (isPdf) {
       _touchPdfCache(_index);
       _pdfPageLoading = !_pdfCache.containsKey(_index);
       _pdfReflowLoading = _pdfReflow && !_pdfReflowCache.containsKey(_index);
     } else {
-      try {
-        _loadCurrentDocument();
+      final cached = _documentCache.remove(_index);
+      if (cached != null) {
+        _documentCache[_index] = cached;
+        _document = cached;
         _error = null;
-      } catch (_) {
+      } else if (_index >= _chapterPaths.length ||
+          _chapterPaths[_index].isEmpty) {
         _document = null;
         _error = 'Cannot Open Book';
         loaded = false;
+      } else {
+        _document = null;
+        _error = null;
+        loadInBackground = true;
       }
+      if (cached != null) _documentSerial++;
     }
-    if (loaded) {
+    if (loaded && !loadInBackground) {
       _pendingJumpOffset = jumpOffset;
       _savePosition();
     }
     loadInk();
     notifyListeners();
     if (isPdf) _renderPdf();
+    if (loadInBackground) {
+      _enqueueChapterLoad(newIndex, requestSerial, jumpOffset);
+    }
+  }
+
+  void _enqueueChapterLoad(int index, int requestSerial, int? jumpOffset) {
+    _chapterLoadQueue = _chapterLoadQueue.then((_) async {
+      if (_disposed || requestSerial != _chapterLoadSerial || index != _index) {
+        return;
+      }
+      await _loadChapterInBackground(index, requestSerial, jumpOffset);
+    });
+  }
+
+  Future<void> _loadChapterInBackground(
+    int index,
+    int requestSerial,
+    int? jumpOffset,
+  ) async {
+    try {
+      final document = await _parseChapter(index);
+      if (_disposed || requestSerial != _chapterLoadSerial || index != _index) {
+        return;
+      }
+      _cacheDocument(index, document);
+      _document = document;
+      _documentSerial++;
+      _error = null;
+      _pendingJumpOffset = jumpOffset;
+      if (jumpOffset == null) _pendingScrollFraction = 0.0;
+      _savePosition();
+    } catch (_) {
+      if (_disposed || requestSerial != _chapterLoadSerial || index != _index) {
+        return;
+      }
+      _document = null;
+      _error = 'Cannot Open Book';
+    }
+    if (!_disposed) notifyListeners();
   }
 
   void _savePosition() {
@@ -1128,6 +1173,15 @@ class _PdfWorker {
   /// Kills the current isolate, as an unexpected exit would. Test-only.
   void kill() => _session?.isolate?.kill(priority: Isolate.immediate);
 
+  /// Opens the PDF and reads its page labels on the worker isolate.
+  Future<List<String>> pageTitles() async {
+    final result = await _request(0, 1.0, 'info');
+    if (result is List && result.every((value) => value is String)) {
+      return result.cast<String>();
+    }
+    throw const PdfRenderException('Could not read PDF page labels');
+  }
+
   Future<Uint8List> render(int index, double scale) async {
     final result = await _request(index, scale, null);
     if (result is Uint8List) return result;
@@ -1291,7 +1345,9 @@ class _PdfWorker {
       if (id is! int) return;
       final completer = _pending.remove(id);
       if (completer == null || completer.isCompleted) return;
-      if (bytes is Uint8List || bytes is PdfReflowPage) {
+      if (bytes is Uint8List ||
+          bytes is PdfReflowPage ||
+          (bytes is List && bytes.every((value) => value is String))) {
         completer.complete(bytes);
       } else {
         // Keep the failure typed and readable: the reader shows this text.
@@ -1334,9 +1390,23 @@ class _PdfWorker {
         final operation = request.length > 3 ? request[3] : null;
         try {
           pdf ??= PdfBook(path);
-          final result = operation == 'reflow'
-              ? await pdf!.reflowPage(index, renderScale: scale)
-              : await pdf!.renderPage(index, scale: scale);
+          final Object result;
+          if (operation == 'info') {
+            final count = pdf!.pageCount();
+            final titles = <String>[];
+            for (var page = 0; page < count; page++) {
+              try {
+                titles.add(pdf!.titleAt(page));
+              } catch (_) {
+                titles.add('Page ${page + 1}');
+              }
+            }
+            result = titles;
+          } else if (operation == 'reflow') {
+            result = await pdf!.reflowPage(index, renderScale: scale);
+          } else {
+            result = await pdf!.renderPage(index, scale: scale);
+          }
           replyPort.send(<Object?>[id, result, null]);
         } catch (error) {
           // Release native FPDF handles; the next request reopens the file.

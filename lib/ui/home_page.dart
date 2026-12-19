@@ -27,15 +27,24 @@ class HomePage extends StatefulWidget {
 
 class HomePageState extends State<HomePage> {
   static const int _libraryTab = 0;
+  static const int _shelvesTab = 1;
+  static const int _statsTab = 4;
 
   int _tabIndex = _libraryTab;
+
+  /// Tabs that have been shown at least once. Others stay unbuilt so the
+  /// hidden pages never run their queries until the user opens them.
+  final Set<int> _builtTabs = <int>{_libraryTab};
 
   /// Reaches the library's search field for the app-level Ctrl+F shortcut.
   final GlobalKey<LibraryPageState> _libraryKey = GlobalKey<LibraryPageState>();
 
   void _selectTab(int index) {
     if (index == _tabIndex) return;
-    setState(() => _tabIndex = index);
+    setState(() {
+      _tabIndex = index;
+      _builtTabs.add(index);
+    });
   }
 
   /// Switches to the Library tab and focuses the search field.
@@ -118,10 +127,7 @@ class HomePageState extends State<HomePage> {
   }
 
   List<PopupMenuEntry<String>> _menuItems(AppState state) => [
-    const PopupMenuItem<String>(
-      value: 'add-books',
-      child: Text('Add Books…'),
-    ),
+    const PopupMenuItem<String>(value: 'add-books', child: Text('Add Books…')),
     if (VellumPlatform.supportsDirectoryPicker)
       const PopupMenuItem<String>(
         value: 'import',
@@ -148,9 +154,7 @@ class HomePageState extends State<HomePage> {
     ),
     PopupMenuItem<String>(
       value: 'fullscreen',
-      child: Text(
-        VellumPlatform.isDesktop ? 'Fullscreen (F11)' : 'Fullscreen',
-      ),
+      child: Text(VellumPlatform.isDesktop ? 'Fullscreen (F11)' : 'Fullscreen'),
     ),
     const PopupMenuItem<String>(value: 'about', child: Text('About Vellum')),
     if (VellumPlatform.isDesktop)
@@ -298,12 +302,18 @@ class HomePageState extends State<HomePage> {
 
     final pages = <Widget>[
       LibraryPage(key: _libraryKey),
-      const ShelvesPage(),
+      ShelvesPage(active: _tabIndex == _shelvesTab),
       const StorePage(),
       const PluginsPage(),
-      const StatsPage(),
+      StatsPage(active: _tabIndex == _statsTab),
     ];
-    final body = IndexedStack(index: _tabIndex, children: pages);
+    final body = IndexedStack(
+      index: _tabIndex,
+      children: [
+        for (var i = 0; i < pages.length; i++)
+          _builtTabs.contains(i) ? pages[i] : const SizedBox.shrink(),
+      ],
+    );
 
     return Focus(
       autofocus: true,

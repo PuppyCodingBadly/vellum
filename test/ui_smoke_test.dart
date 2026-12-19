@@ -17,6 +17,7 @@ import 'package:vellum/metadata/engine.dart';
 import 'package:vellum/plugins/plugin_controller.dart';
 import 'package:vellum/reader/reader_controller.dart';
 import 'package:vellum/stats/reading_stats.dart';
+import 'package:vellum/ui/reader_page.dart';
 import 'package:vellum/ui/widgets/book_cover.dart';
 import 'support/test_support.dart';
 
@@ -94,8 +95,10 @@ String _buildPdf(String path) {
   for (final offset in offsets.sublist(1)) {
     out.add('${offset.toString().padLeft(10, '0')} 00000 n \n'.codeUnits);
   }
-  out.add('trailer\n<< /Size $size /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n'
-      .codeUnits);
+  out.add(
+    'trailer\n<< /Size $size /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n'
+        .codeUnits,
+  );
   File(path).writeAsBytesSync(out.toBytes());
   return path;
 }
@@ -124,8 +127,9 @@ double _readerFontSize(WidgetTester tester) =>
     tester.widget<SelectableText>(find.byType(SelectableText)).style!.fontSize!;
 
 void main() {
-  testWidgets('library, reader, shelves, plugins and stats render',
-      (WidgetTester tester) async {
+  testWidgets('library, reader, shelves, plugins and stats render', (
+    WidgetTester tester,
+  ) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -135,13 +139,15 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final library = Library('${dir.path}/library.db');
     addTearDown(library.close);
-    library.addBook(Book(
-      title: 'The Smoke Test Book',
-      authors: const ['Test Author'],
-      formats: const ['epub'],
-      path: buildTestEpub('${dir.path}/smoke.epub'),
-      description: 'A tiny three-chapter book.',
-    ));
+    library.addBook(
+      Book(
+        title: 'The Smoke Test Book',
+        authors: const ['Test Author'],
+        formats: const ['epub'],
+        path: buildTestEpub('${dir.path}/smoke.epub'),
+        description: 'A tiny three-chapter book.',
+      ),
+    );
     final config = VellumConfig('${dir.path}/config.json');
     final fts = FtsIndexer(library);
     final stats = ReadingStatsTracker(library);
@@ -161,9 +167,27 @@ void main() {
 
     // Open the same book from the content hit.
     await tester.tap(find.textContaining('moonstone lantern').first);
+    await tester.pump();
+    await tester.runAsync(() async {
+      await pumpUntil(
+        tester,
+        () => find
+            .descendant(
+              of: find.byType(ReaderPage),
+              matching: find.textContaining(
+                'moonstone lantern',
+                findRichText: true,
+              ),
+            )
+            .evaluate()
+            .isNotEmpty,
+      );
+    });
     await tester.pumpAndSettle();
-    expect(find.textContaining('moonstone lantern', findRichText: true),
-        findsOneWidget);
+    expect(
+      find.textContaining('moonstone lantern', findRichText: true),
+      findsOneWidget,
+    );
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
@@ -177,23 +201,61 @@ void main() {
     expect(find.text('Test Author'), findsOneWidget);
 
     await tester.tap(find.text('Read'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await pumpUntil(
+        tester,
+        () => find
+            .descendant(
+              of: find.byType(ReaderPage),
+              matching: find.textContaining(
+                'moonstone lantern',
+                findRichText: true,
+              ),
+            )
+            .evaluate()
+            .isNotEmpty,
+      );
+    });
     await tester.pumpAndSettle();
-    expect(find.textContaining('moonstone lantern', findRichText: true),
-        findsOneWidget);
+    expect(
+      find.textContaining('moonstone lantern', findRichText: true),
+      findsOneWidget,
+    );
     await tester.tap(find.byTooltip('Next'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await pumpUntil(
+        tester,
+        () => find
+            .descendant(
+              of: find.byType(ReaderPage),
+              matching: find.textContaining(
+                'phrase number 2',
+                findRichText: true,
+              ),
+            )
+            .evaluate()
+            .isNotEmpty,
+      );
+    });
     await tester.pumpAndSettle();
-    expect(find.textContaining('phrase number 2', findRichText: true),
-        findsOneWidget);
+    expect(
+      find.textContaining('phrase number 2', findRichText: true),
+      findsOneWidget,
+    );
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
     // Shelves: create, open, and add the book.
-    await tester.tap(find.descendant(
-      of: find.byType(NavigationRail),
-      matching: find.text('Shelves'),
-    ));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.text('Shelves'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('New Shelf'), findsOneWidget);
     await tester.tap(find.text('New Shelf'));
@@ -209,38 +271,54 @@ void main() {
     await tester.tap(find.text('The Smoke Test Book'));
     await tester.pump();
     await tester.tap(find.text('Add'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await pumpUntil(
+        tester,
+        () =>
+            find.text('Add books').evaluate().isEmpty &&
+            find.text('The Smoke Test Book').evaluate().isNotEmpty,
+      );
+    });
     await tester.pumpAndSettle();
     expect(find.text('The Smoke Test Book'), findsOneWidget);
 
     // Other tabs reach their empty states.
-    await tester.tap(find.descendant(
-      of: find.byType(NavigationRail),
-      matching: find.text('Get Books'),
-    ));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.text('Get Books'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('No store plugins'), findsOneWidget);
 
-    await tester.tap(find.descendant(
-      of: find.byType(NavigationRail),
-      matching: find.text('Plugins'),
-    ));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.text('Plugins'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Installed Plugins'), findsOneWidget);
 
     // Reading sessions persist after the reader is closed.
     expect(library.recentReadingSessions(10), isNotEmpty);
-    await tester.tap(find.descendant(
-      of: find.byType(NavigationRail),
-      matching: find.text('Stats'),
-    ));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.text('Stats'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Reading Statistics'), findsOneWidget);
     expect(find.text('Recent sessions'), findsOneWidget);
     expect(find.text('The Smoke Test Book'), findsWidgets);
   });
 
-  testWidgets('font size changes apply to EPUB and MOBI readers',
-      (WidgetTester tester) async {
+  testWidgets('font size changes apply to EPUB and MOBI readers', (
+    WidgetTester tester,
+  ) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -250,16 +328,20 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final library = Library('${dir.path}/library.db');
     addTearDown(library.close);
-    library.addBook(Book(
-      title: 'The Smoke Test Book',
-      formats: const ['epub'],
-      path: buildTestEpub('${dir.path}/smoke.epub'),
-    ));
-    library.addBook(Book(
-      title: 'Mobi Smoke Book',
-      formats: const ['mobi'],
-      path: _buildMobi('${dir.path}/smoke.mobi'),
-    ));
+    library.addBook(
+      Book(
+        title: 'The Smoke Test Book',
+        formats: const ['epub'],
+        path: buildTestEpub('${dir.path}/smoke.epub'),
+      ),
+    );
+    library.addBook(
+      Book(
+        title: 'Mobi Smoke Book',
+        formats: const ['mobi'],
+        path: _buildMobi('${dir.path}/smoke.mobi'),
+      ),
+    );
     final config = VellumConfig('${dir.path}/config.json');
     final fts = FtsIndexer(library);
     final stats = ReadingStatsTracker(library);
@@ -268,12 +350,24 @@ void main() {
     await tester.pumpAndSettle();
 
     for (final title in ['The Smoke Test Book', 'Mobi Smoke Book']) {
-      await tester.tap(find.ancestor(
-        of: find.text(title),
-        matching: find.byType(BookCard),
-      ));
+      await tester.tap(
+        find.ancestor(of: find.text(title), matching: find.byType(BookCard)),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Read'));
+      await tester.pump();
+      await tester.runAsync(() async {
+        await pumpUntil(
+          tester,
+          () => find
+              .descendant(
+                of: find.byType(ReaderPage),
+                matching: find.textContaining('lantern', findRichText: true),
+              )
+              .evaluate()
+              .isNotEmpty,
+        );
+      });
       await tester.pumpAndSettle();
       final before = _readerFontSize(tester);
       await tester.tap(find.byTooltip('Increase font size'));
@@ -310,8 +404,7 @@ void main() {
       final beforeWidth = img.decodePng(before)!.width;
 
       controller.setFontScale(1.6);
-      final after =
-          await _waitForPdfPage(controller, differentFrom: before);
+      final after = await _waitForPdfPage(controller, differentFrom: before);
       final afterWidth = img.decodePng(after)!.width;
 
       expect(controller.fontScale, 1.6);

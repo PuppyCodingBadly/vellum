@@ -1,8 +1,9 @@
 # Vellum on Android
 
 Vellum builds as an Android app from the same Flutter sources. The library,
-EPUB/MOBI/PDF reading, metadata lookup, shelves, reading statistics, themes and
-handwriting annotations work on a phone or tablet.
+EPUB/MOBI/PDF reading, metadata lookup, shelves, Get Books (Library Genesis),
+reading statistics, themes and handwriting annotations work on a phone or
+tablet.
 
 ## Requirements
 
@@ -101,7 +102,7 @@ picker only offers a cache copy, which Android may evict.
 
 | Feature | Android |
 | --- | --- |
-| Calibre Python plugins | Unavailable: there is no Python sidecar. The built-in metadata sources still work. |
+| Calibre Python plugins | Unavailable: there is no Python sidecar. The built-in metadata sources and the built-in Library Genesis store still work. |
 | Calibre library import | Unavailable: `file_selector` cannot pick a directory tree. |
 | Tesseract OCR reflow of scanned PDFs | Unavailable: no `tesseract` binary. Pages without a text layer fall back to the page image with a message. |
 | Annotated PDF export | Hidden: saving through a desktop file dialog is not available. |

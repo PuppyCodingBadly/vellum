@@ -8,14 +8,19 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../store/store_plugin.dart';
 import 'sidecar_client.dart';
 
 export 'sidecar_client.dart'
     show PluginInfo, PluginLoadResult, LoadedPlugins, SidecarException;
 
 class PluginController extends ChangeNotifier {
-  PluginController({required this.pluginDir, SidecarClient? client})
-    : client = client ?? SidecarClient() {
+  PluginController({
+    required this.pluginDir,
+    SidecarClient? client,
+    List<Store> builtInStores = const [],
+  }) : client = client ?? SidecarClient(),
+       _builtInStores = {for (final store in builtInStores) store.name: store} {
     // A fresh sidecar process starts with an empty plugin registry; reload it
     // before retried requests reach the plugins.
     this.client.onRestart = _restoreAfterRestart;
@@ -23,6 +28,11 @@ class PluginController extends ChangeNotifier {
 
   final String pluginDir;
   final SidecarClient client;
+
+  /// Stores that run in-process because the platform cannot host the Python
+  /// sidecar (Android).  They need no start() and take precedence over a
+  /// same-named sidecar store.
+  final Map<String, Store> _builtInStores;
 
   bool _started = false;
   bool _disposed = false;
@@ -118,8 +128,17 @@ class PluginController extends ChangeNotifier {
   /// Currently loaded metadata plugins.
   List<PluginInfo> metadataPlugins() => List.unmodifiable(_metadata);
 
-  /// Currently loaded store plugins.
-  List<PluginInfo> storePlugins() => List.unmodifiable(_stores);
+  /// Built-in stores plus currently loaded sidecar store plugins.
+  List<PluginInfo> storePlugins() => List.unmodifiable([
+    for (final store in _builtInStores.values)
+      PluginInfo(
+        name: store.name,
+        version: store.version,
+        description: store.description,
+      ),
+    for (final info in _stores)
+      if (!_builtInStores.containsKey(info.name)) info,
+  ]);
 
   Future<List<Map<String, Object?>>> metadataSearch({
     String title = '',
@@ -150,6 +169,10 @@ class PluginController extends ChangeNotifier {
     int maxResults = 10,
     double timeout = 60.0,
   }) async {
+    final builtIn = _builtInStores[store];
+    if (builtIn != null) {
+      return builtIn.search(query, maxResults: maxResults, timeout: timeout);
+    }
     await _ensureStarted();
     return client.storeSearch(
       store,
@@ -164,6 +187,10 @@ class PluginController extends ChangeNotifier {
     Map<String, Object?> result, {
     double timeout = 60.0,
   }) async {
+    final builtIn = _builtInStores[store];
+    if (builtIn != null) {
+      return builtIn.fetchDownload(result, timeout: timeout);
+    }
     await _ensureStarted();
     return client.storeFetchDownload(store, result, timeout: timeout);
   }
@@ -174,6 +201,9 @@ class PluginController extends ChangeNotifier {
     _disposed = true;
     client.onRestart = null;
     unawaited(client.dispose());
+    for (final store in _builtInStores.values) {
+      store.close();
+    }
     super.dispose();
   }
 }

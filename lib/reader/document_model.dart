@@ -5,8 +5,8 @@
 /// tracked in two coordinate spaces:
 ///
 /// * document offsets over [plainText] (images contribute nothing);
-/// * rendered offsets over [renderedText] (each image contributes one U+FFFC
-///   placeholder, matching Flutter's inline-widget selection offsets).
+/// * rendered offsets over the Flutter paragraph (each image contributes one
+///   inline-widget placeholder).
 ///
 /// EPUB/MOBI highlights are stored in document offsets, so images between
 /// text runs never shift a saved range.
@@ -66,47 +66,11 @@ Color highlightColor(String name) =>
 
 /// Parsed chapter document: plain text, styled span, and offset mappings.
 class DocumentModel {
-  DocumentModel._(this.plainText, this._segments) {
-    _docStart = List<int>.filled(plainText.length + 1, 0);
-    _docEnd = List<int>.filled(plainText.length + 1, 0);
-    final endSet = List<bool>.filled(plainText.length + 1, false);
-
-    var rendered = 0;
-    for (final segment in _segments) {
-      rendered += segment is _TextSegment ? segment.text.length : 1;
-    }
-    renderedLength = rendered;
-    _renderedToDoc = List<int>.filled(renderedLength + 1, 0);
-
-    final renderedText = StringBuffer();
-    var doc = 0;
-    var render = 0;
-    for (final segment in _segments) {
-      if (segment is _TextSegment) {
-        renderedText.write(segment.text);
-        for (var i = 0; i <= segment.text.length; i++) {
-          _docStart[doc + i] = render + i;
-          if (!endSet[doc + i]) {
-            _docEnd[doc + i] = render + i;
-            endSet[doc + i] = true;
-          }
-          _renderedToDoc[render + i] = doc + i;
-        }
-        doc += segment.text.length;
-        render += segment.text.length;
-      } else if (segment is _ImageSegment) {
-        renderedText.write('\uFFFC');
-        // A range starting at this boundary begins after the image; a range
-        // ending here (first-wins) stays before it.
-        _docStart[doc] = render + 1;
-        _renderedToDoc[render] = doc;
-        _renderedToDoc[render + 1] = doc;
-        render += 1;
-      }
-    }
-    _docStart[plainText.length] = renderedLength;
-    this.renderedText = renderedText.toString();
-  }
+  DocumentModel._(this.plainText, this._segments)
+    : _images = [
+        for (final segment in _segments)
+          if (segment is _ImageSegment) segment,
+      ];
 
   /// Parses [html] into a document. Relative image sources resolve against
   /// [baseDirectory].
@@ -131,20 +95,85 @@ class DocumentModel {
     return _assemble(blocks);
   }
 
+  /// Parses [html] and returns a plain-data representation suitable for an
+  /// isolate message. The render tree and Flutter widgets stay on the UI
+  /// isolate; archive and DOM work can happen in the background.
+  static Map<String, Object?> parseTransferData(
+    String html, {
+    required String baseDirectory,
+    String? rootDirectory,
+  }) => DocumentModel.fromHtml(
+    html,
+    baseDirectory: baseDirectory,
+    rootDirectory: rootDirectory,
+  ).toTransferData();
+
+  /// Reconstructs a document model from [data] returned by
+  /// [parseTransferData].
+  factory DocumentModel.fromTransferData(Map data) {
+    final segments = <_Segment>[];
+    for (final raw in data['segments'] as List) {
+      final item = raw as Map;
+      final documentStart = item['documentStart'] as int;
+      final renderedStart = item['renderedStart'] as int;
+      if (item['type'] == 'text') {
+        segments.add(
+          _TextSegment(
+            item['text'] as String,
+            _RunStyle.fromFlags(item['style'] as int),
+            documentStart,
+            renderedStart,
+          ),
+        );
+      } else {
+        segments.add(
+          _ImageSegment(
+            DocumentImage(
+              path: item['path'] as String?,
+              alt: item['alt'] as String,
+            ),
+            documentStart,
+            renderedStart,
+          ),
+        );
+      }
+    }
+    return DocumentModel._(data['plainText'] as String, segments);
+  }
+
+  /// Plain-data form used to cross isolate boundaries.
+  Map<String, Object?> toTransferData() => <String, Object?>{
+    'plainText': plainText,
+    'segments': [
+      for (final segment in _segments)
+        if (segment is _TextSegment)
+          <String, Object?>{
+            'type': 'text',
+            'text': segment.text,
+            'style': segment.style.toFlags(),
+            'documentStart': segment.documentStart,
+            'renderedStart': segment.renderedStart,
+          }
+        else if (segment is _ImageSegment)
+          <String, Object?>{
+            'type': 'image',
+            'path': segment.image.path,
+            'alt': segment.image.alt,
+            'documentStart': segment.documentStart,
+            'renderedStart': segment.renderedStart,
+          },
+    ],
+  };
+
   /// Concatenated text of the chapter, with block separators and no image
   /// placeholders.
   final String plainText;
 
-  /// Rendered text of the chapter (`\uFFFC` per image).
-  late final String renderedText;
-
-  /// Length of [renderedText].
-  late final int renderedLength;
+  /// UTF-16 length of the text plus one selection placeholder per image.
+  int get renderedLength => plainText.length + _images.length;
 
   final List<_Segment> _segments;
-  late final List<int> _docStart;
-  late final List<int> _docEnd;
-  late final List<int> _renderedToDoc;
+  final List<_ImageSegment> _images;
 
   /// Images in document order.
   List<DocumentImage> get images => [
@@ -158,7 +187,7 @@ class DocumentModel {
     final clamped = offset < 0
         ? 0
         : (offset > plainText.length ? plainText.length : offset);
-    return _docStart[clamped];
+    return clamped + _countImages(_images, clamped, inclusive: true);
   }
 
   /// Maps a document offset where a selection ends to a rendered offset,
@@ -167,7 +196,7 @@ class DocumentModel {
     final clamped = offset < 0
         ? 0
         : (offset > plainText.length ? plainText.length : offset);
-    return _docEnd[clamped];
+    return clamped + _countImages(_images, clamped, inclusive: false);
   }
 
   /// Maps a rendered (selection) offset back to a document offset.
@@ -175,7 +204,7 @@ class DocumentModel {
     final clamped = offset < 0
         ? 0
         : (offset > renderedLength ? renderedLength : offset);
-    return _renderedToDoc[clamped];
+    return clamped - _countRenderedImages(_images, clamped);
   }
 
   /// Builds the selectable span for this document.
@@ -303,6 +332,44 @@ class DocumentModel {
     }
     return style;
   }
+}
+
+/// Counts image placeholders before a document boundary. When [inclusive] is
+/// true, placeholders at the boundary are included; this preserves the reader's
+/// start-after-images/end-before-images selection behavior.
+int _countImages(
+  List<_ImageSegment> images,
+  int documentOffset, {
+  required bool inclusive,
+}) {
+  var low = 0;
+  var high = images.length;
+  while (low < high) {
+    final middle = (low + high) >> 1;
+    final position = images[middle].documentStart;
+    if (position < documentOffset ||
+        (inclusive && position == documentOffset)) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
+}
+
+/// Counts image placeholders strictly before a rendered boundary.
+int _countRenderedImages(List<_ImageSegment> images, int renderedOffset) {
+  var low = 0;
+  var high = images.length;
+  while (low < high) {
+    final middle = (low + high) >> 1;
+    if (images[middle].renderedStart < renderedOffset) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
 }
 
 // ---------------------------------------------------------------------------
@@ -832,6 +899,30 @@ class _RunStyle {
   final int heading;
   final bool quote;
   final bool pre;
+
+  /// Compact isolate-safe representation of the style flags.
+  int toFlags() =>
+      (bold ? 1 : 0) |
+      (italic ? 1 << 1 : 0) |
+      (underline ? 1 << 2 : 0) |
+      (lineThrough ? 1 << 3 : 0) |
+      (code ? 1 << 4 : 0) |
+      (link ? 1 << 5 : 0) |
+      (quote ? 1 << 6 : 0) |
+      (pre ? 1 << 7 : 0) |
+      (heading << 8);
+
+  factory _RunStyle.fromFlags(int flags) => _RunStyle(
+    bold: flags & 1 != 0,
+    italic: flags & (1 << 1) != 0,
+    underline: flags & (1 << 2) != 0,
+    lineThrough: flags & (1 << 3) != 0,
+    code: flags & (1 << 4) != 0,
+    link: flags & (1 << 5) != 0,
+    quote: flags & (1 << 6) != 0,
+    pre: flags & (1 << 7) != 0,
+    heading: flags >> 8,
+  );
 
   _RunStyle copyWith({
     bool? bold,

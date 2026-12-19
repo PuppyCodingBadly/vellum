@@ -8,120 +8,151 @@ import 'theme.dart';
 /// Reading statistics page: library totals, recent sessions, and per-book
 /// totals sourced from the reading-session log.
 class StatsPage extends StatefulWidget {
-  const StatsPage({super.key});
+  const StatsPage({super.key, this.active = true});
+
+  /// Whether this tab is visible. Hidden tabs keep their last snapshot instead
+  /// of re-reading the library on every app notification.
+  final bool active;
 
   @override
   State<StatsPage> createState() => _StatsPageState();
 }
 
 class _StatsPageState extends State<StatsPage> {
-  Library? _cachedLibrary;
-  int _cachedSessions = -1;
-  int _cachedTotalSeconds = -1;
-  Map<int, _BookStatData> _cachedData = const <int, _BookStatData>{};
+  _StatsSnapshot? _snapshot;
+  Library? _snapshotLibrary;
+  int? _snapshotRevision;
+
+  _StatsSnapshot _readSnapshot(AppState appState) {
+    final library = appState.library;
+    final summary = library.libraryStats();
+    final totalSeconds = (summary['totalSeconds'] as num?)?.toInt() ?? 0;
+    final booksRead = (summary['booksRead'] as num?)?.toInt() ?? 0;
+    final sessionCount = (summary['sessions'] as num?)?.toInt() ?? 0;
+    final recent = appState.stats.recentSessions(50);
+    final statsByBook = sessionCount == 0
+        ? const <int, ({int totalSeconds, int sessions, String lastRead})>{}
+        : library.statsByBook();
+    final books = statsByBook.isEmpty
+        ? const <Book>[]
+        : library.allBooks(includeHidden: true);
+    final titles = <int, String>{
+      for (final book in books)
+        if (book.id != null) book.id!: book.title,
+    };
+    return _StatsSnapshot(
+      totalSeconds: totalSeconds,
+      booksRead: booksRead,
+      sessionCount: sessionCount,
+      recent: recent,
+      titles: titles,
+      perBook: _perBookStats(books, statsByBook),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final appState = AppState.of(context);
-    return ListenableBuilder(
-      listenable: appState,
-      builder: (context, _) {
-        final palette = context.palette;
-        final library = appState.library;
-        final summary = library.libraryStats();
-        final totalSeconds = (summary['totalSeconds'] as num?)?.toInt() ?? 0;
-        final booksRead = (summary['booksRead'] as num?)?.toInt() ?? 0;
-        final sessionCount = (summary['sessions'] as num?)?.toInt() ?? 0;
-        final recent = appState.stats.recentSessions(50);
-        final perBook = _perBookStats(library, sessionCount, totalSeconds);
-        return ColoredBox(
-          color: palette.background,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 980),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(
-                  VellumSpace.xl,
-                  VellumSpace.lg,
-                  VellumSpace.xl,
-                  VellumSpace.xxl,
-                ),
+    final palette = context.palette;
+    final stale =
+        _snapshot == null ||
+        !identical(_snapshotLibrary, appState.library) ||
+        _snapshotRevision != appState.libraryRevision;
+    if (widget.active && stale) {
+      _snapshot = _readSnapshot(appState);
+      _snapshotLibrary = appState.library;
+      _snapshotRevision = appState.libraryRevision;
+    }
+    final snapshot = _snapshot ?? _StatsSnapshot.empty;
+    final totalSeconds = snapshot.totalSeconds;
+    final booksRead = snapshot.booksRead;
+    final sessionCount = snapshot.sessionCount;
+    final recent = snapshot.recent;
+    final titles = snapshot.titles;
+    final perBook = snapshot.perBook;
+    return ColoredBox(
+      color: palette.background,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 980),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(
+              VellumSpace.xl,
+              VellumSpace.lg,
+              VellumSpace.xl,
+              VellumSpace.xxl,
+            ),
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Reading Statistics',
-                              style: VellumType.display(
-                                30,
-                                weight: FontWeight.w600,
-                                height: 1.1,
-                                letterSpacing: -0.5,
-                                color: palette.text,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              'Time kept from the books you open.',
-                              style: VellumType.ui(
-                                12.5,
-                                color: palette.textDim,
-                              ),
-                            ),
-                          ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Reading Statistics',
+                          style: VellumType.display(
+                            30,
+                            weight: FontWeight.w600,
+                            height: 1.1,
+                            letterSpacing: -0.5,
+                            color: palette.text,
+                          ),
                         ),
-                      ),
-                      IconButton(
-                        tooltip: 'Refresh statistics',
-                        onPressed: () => setState(() {}),
-                        icon: const Icon(Icons.refresh, size: 18),
-                      ),
-                    ],
+                        const SizedBox(height: 5),
+                        Text(
+                          'Time kept from the books you open.',
+                          style: VellumType.ui(12.5, color: palette.textDim),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: VellumSpace.lg),
-                  if (sessionCount == 0)
-                    _empty(palette)
-                  else ...[
-                    _SummaryStrip(
-                      totalSeconds: totalSeconds,
-                      booksRead: booksRead,
-                      sessionCount: sessionCount,
-                    ),
-                    const SizedBox(height: VellumSpace.xl),
-                    _SectionHeader(
-                      title: 'Recent sessions',
-                      detail: recent.length == 1
-                          ? '1 session'
-                          : '${recent.length} sessions',
-                    ),
-                    const SizedBox(height: VellumSpace.xs),
-                    _RecentSessions(
-                      sessions: recent,
-                      bookTitle: (id) {
-                        final title = appState.bookById(id)?.title ?? '';
-                        return title.isEmpty ? 'Unknown book' : title;
-                      },
-                    ),
-                    const SizedBox(height: VellumSpace.xl),
-                    _SectionHeader(
-                      title: 'By book',
-                      detail: perBook.length == 1
-                          ? '1 book'
-                          : '${perBook.length} books',
-                    ),
-                    const SizedBox(height: VellumSpace.xs),
-                    _PerBookStats(stats: perBook),
-                  ],
+                  IconButton(
+                    tooltip: 'Refresh statistics',
+                    onPressed: () => setState(() => _snapshot = null),
+                    icon: const Icon(Icons.refresh, size: 18),
+                  ),
                 ],
               ),
-            ),
+              const SizedBox(height: VellumSpace.lg),
+              if (sessionCount == 0)
+                _empty(palette)
+              else ...[
+                _SummaryStrip(
+                  totalSeconds: totalSeconds,
+                  booksRead: booksRead,
+                  sessionCount: sessionCount,
+                ),
+                const SizedBox(height: VellumSpace.xl),
+                _SectionHeader(
+                  title: 'Recent sessions',
+                  detail: recent.length == 1
+                      ? '1 session'
+                      : '${recent.length} sessions',
+                ),
+                const SizedBox(height: VellumSpace.xs),
+                _RecentSessions(
+                  sessions: recent,
+                  bookTitle: (id) {
+                    final title = titles[id] ?? '';
+                    return title.isEmpty ? 'Unknown book' : title;
+                  },
+                ),
+                const SizedBox(height: VellumSpace.xl),
+                _SectionHeader(
+                  title: 'By book',
+                  detail: perBook.length == 1
+                      ? '1 book'
+                      : '${perBook.length} books',
+                ),
+                const SizedBox(height: VellumSpace.xs),
+                _PerBookStats(stats: perBook),
+              ],
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -154,37 +185,14 @@ class _StatsPageState extends State<StatsPage> {
     );
   }
 
-  List<_BookStat> _perBookStats(
-    Library library,
-    int sessionCount,
-    int totalSeconds,
+  static List<_BookStat> _perBookStats(
+    List<Book> books,
+    Map<int, ({int totalSeconds, int sessions, String lastRead})> totals,
   ) {
-    if (sessionCount == 0) return const <_BookStat>[];
-    if (!identical(library, _cachedLibrary) ||
-        sessionCount != _cachedSessions ||
-        totalSeconds != _cachedTotalSeconds) {
-      final data = <int, _BookStatData>{};
-      for (final book in library.allBooks(includeHidden: true)) {
-        final bookId = book.id;
-        if (bookId == null) continue;
-        final stats = library.statsForBook(bookId);
-        final sessions = (stats['sessions'] as num?)?.toInt() ?? 0;
-        if (sessions == 0) continue;
-        data[bookId] = _BookStatData(
-          totalSeconds: (stats['totalSeconds'] as num?)?.toInt() ?? 0,
-          sessions: sessions,
-          lastRead: stats['lastRead'] as String? ?? '',
-        );
-      }
-      _cachedData = data;
-      _cachedLibrary = library;
-      _cachedSessions = sessionCount;
-      _cachedTotalSeconds = totalSeconds;
-    }
+    if (totals.isEmpty) return const <_BookStat>[];
     final result = <_BookStat>[];
-    for (final book in library.allBooks(includeHidden: true)) {
-      final bookId = book.id;
-      final data = bookId == null ? null : _cachedData[bookId];
+    for (final book in books) {
+      final data = book.id == null ? null : totals[book.id];
       if (data == null) continue;
       result.add(
         _BookStat(
@@ -200,16 +208,31 @@ class _StatsPageState extends State<StatsPage> {
   }
 }
 
-class _BookStatData {
-  const _BookStatData({
+class _StatsSnapshot {
+  const _StatsSnapshot({
     required this.totalSeconds,
-    required this.sessions,
-    required this.lastRead,
+    required this.booksRead,
+    required this.sessionCount,
+    required this.recent,
+    required this.titles,
+    required this.perBook,
   });
 
+  static const _StatsSnapshot empty = _StatsSnapshot(
+    totalSeconds: 0,
+    booksRead: 0,
+    sessionCount: 0,
+    recent: <Map<String, Object?>>[],
+    titles: <int, String>{},
+    perBook: <_BookStat>[],
+  );
+
   final int totalSeconds;
-  final int sessions;
-  final String lastRead;
+  final int booksRead;
+  final int sessionCount;
+  final List<Map<String, Object?>> recent;
+  final Map<int, String> titles;
+  final List<_BookStat> perBook;
 }
 
 class _BookStat {
@@ -276,10 +299,7 @@ class _SummaryStrip extends StatelessWidget {
                 for (var i = 0; i < metrics.length; i++) ...[
                   if (i > 0) _divider(palette),
                   Expanded(
-                    child: _Metric(
-                      label: metrics[i].$1,
-                      value: metrics[i].$2,
-                    ),
+                    child: _Metric(label: metrics[i].$1, value: metrics[i].$2),
                   ),
                 ],
               ],

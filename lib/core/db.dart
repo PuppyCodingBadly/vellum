@@ -68,16 +68,20 @@ class Library {
     _sqliteOverrideInstalled = true;
   }
 
-  Library(this.path) {
+  /// Opens the catalogue at [path].
+  ///
+  /// Only the connection that owns the schema ([ownsSchema]) creates tables,
+  /// migrates and builds indexes. A worker that only reads passes `false`, so
+  /// it never takes a write lock or races a migration at startup.
+  Library(this.path, {bool ownsSchema = true}) {
     _ensureSqliteOverride();
     _connection = path == ':memory:'
         ? sqlite3.openInMemory()
         : sqlite3.open(path);
     if (path != ':memory:') {
-      // One writer plus concurrent readers; NORMAL is durable enough for a
-      // catalogue and removes an fsync per commit.
-      _db.execute('PRAGMA journal_mode = WAL');
-      _db.execute('PRAGMA synchronous = NORMAL');
+      // Wait for a concurrent writer (an index batch or a position save)
+      // instead of failing immediately with SQLITE_BUSY.
+      _db.execute('PRAGMA busy_timeout = 5000');
     }
     _db.execute('PRAGMA foreign_keys = ON');
     // Catalogue search folds with Dart on both sides; SQLite's built-in
@@ -91,9 +95,17 @@ class Library {
         return value is String ? foldText(value) : value;
       },
     );
-    _createSchema();
-    _migrate();
-    _write(_createIndexes);
+    if (ownsSchema) {
+      if (path != ':memory:') {
+        // One writer plus concurrent readers; NORMAL is durable enough for a
+        // catalogue and removes an fsync per commit.
+        _db.execute('PRAGMA journal_mode = WAL');
+        _db.execute('PRAGMA synchronous = NORMAL');
+      }
+      _createSchema();
+      _migrate();
+      _write(_createIndexes);
+    }
   }
 
   /// Secondary indexes; created after migrations so old databases that lack
@@ -555,6 +567,31 @@ CREATE TABLE IF NOT EXISTS ink_strokes (
     return _rowsToBooks(_db.select(sql));
   }
 
+  /// Returns existing books from [bookIds], excluding hidden rows unless
+  /// [includeHidden] is true. Intended for resolving a small set of FTS hits
+  /// without hydrating the full catalogue for each query.
+  List<Book> booksByIds(Iterable<int> bookIds, {bool includeHidden = false}) {
+    final ids = bookIds.toSet().toList();
+    if (ids.isEmpty) return const <Book>[];
+    final rows = <Row>[];
+    const chunkSize = 500;
+    for (var start = 0; start < ids.length; start += chunkSize) {
+      final chunk = ids.sublist(
+        start,
+        start + chunkSize > ids.length ? ids.length : start + chunkSize,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(', ');
+      rows.addAll(
+        _db.select(
+          'SELECT * FROM books WHERE id IN ($placeholders)'
+          '${includeHidden ? '' : ' AND hidden = 0'}',
+          chunk,
+        ),
+      );
+    }
+    return _rowsToBooks(rows);
+  }
+
   /// Escapes LIKE metacharacters so a literal `%`/`_`/`\` matches itself.
   static String _escapeLike(String value) => value
       .replaceAll(r'\', r'\\')
@@ -925,6 +962,24 @@ CREATE TABLE IF NOT EXISTS ink_strokes (
       'totalSeconds': r['total_seconds'],
       'booksRead': r['books_read'],
       'sessions': r['sessions'],
+    };
+  }
+
+  /// Per-book reading totals for every book that has sessions, in one grouped
+  /// query instead of one query per book.
+  Map<int, ({int totalSeconds, int sessions, String lastRead})> statsByBook() {
+    final rows = _db.select(
+      'SELECT book_id, COALESCE(SUM(duration_seconds), 0) AS total_seconds, '
+      'COUNT(*) AS sessions, MAX(started) AS last_read '
+      'FROM reading_sessions GROUP BY book_id',
+    );
+    return {
+      for (final r in rows)
+        r['book_id'] as int: (
+          totalSeconds: (r['total_seconds'] as num?)?.toInt() ?? 0,
+          sessions: (r['sessions'] as num?)?.toInt() ?? 0,
+          lastRead: r['last_read'] as String? ?? '',
+        ),
     };
   }
 

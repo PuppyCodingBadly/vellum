@@ -18,6 +18,8 @@ import 'package:vellum/plugins/sidecar_client.dart';
 import 'package:vellum/stats/reading_stats.dart';
 import 'package:vellum/ui/store_page.dart';
 
+import '../support/test_support.dart';
+
 /// A sidecar that never spawns a process; it reports one store plugin and
 /// records searches against it.
 class _StoreSidecar extends SidecarClient {
@@ -195,7 +197,12 @@ void main() {
 
     // Finishing the download releases the row again.
     downloads.pending.complete(File(p.join(tmp.path, 'missing.epub')));
-    await tester.pump();
+    await tester.runAsync(() async {
+      await pumpUntil(
+        tester,
+        () => find.text('Download').evaluate().isNotEmpty,
+      );
+    });
     await tester.pump();
     expect(find.text('Download'), findsOneWidget);
     expect(

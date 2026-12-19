@@ -70,6 +70,50 @@ class Book {
        tags = tags ?? <String>[],
        formats = formats ?? <String>[];
 
+  /// Plain-data representation for crossing a Dart isolate boundary.
+  Map<String, Object?> toMessage() => <String, Object?>{
+    'id': id,
+    'title': title,
+    'authors': authors,
+    'sort': sort,
+    'isbn': isbn,
+    'publisher': publisher,
+    'pubdate': pubdate,
+    'language': language,
+    'description': description,
+    'tags': tags,
+    'formats': formats,
+    'coverPath': coverPath,
+    'path': path,
+    'rating': rating,
+    'added': added,
+    'hidden': hidden,
+    'sourceId': sourceId,
+    'progress': progress,
+  };
+
+  /// Reconstructs a [Book] from [data] returned by [toMessage].
+  factory Book.fromMessage(Map data) => Book(
+    id: data['id'] as int?,
+    title: data['title'] as String,
+    authors: List<String>.from(data['authors'] as List),
+    sort: data['sort'] as String,
+    isbn: data['isbn'] as String,
+    publisher: data['publisher'] as String,
+    pubdate: data['pubdate'] as String,
+    language: data['language'] as String,
+    description: data['description'] as String,
+    tags: List<String>.from(data['tags'] as List),
+    formats: List<String>.from(data['formats'] as List),
+    coverPath: data['coverPath'] as String,
+    path: data['path'] as String,
+    rating: (data['rating'] as num).toDouble(),
+    added: data['added'] as String,
+    hidden: data['hidden'] as bool,
+    sourceId: data['sourceId'] as String,
+    progress: (data['progress'] as num).toDouble(),
+  );
+
   /// Returns a copy with the given fields replaced.
   Book copyWith({
     int? Function()? id,

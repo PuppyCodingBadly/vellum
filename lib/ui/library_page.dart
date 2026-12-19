@@ -103,13 +103,19 @@ class LibraryPageState extends State<LibraryPage> {
           if (hits.isNotEmpty) _ContentSection(hits: hits),
           Expanded(
             child: state.books.isEmpty
-                ? _empty(
-                    context,
-                    state,
-                    query: query,
-                    hasQuery: hasQuery,
-                    hits: hits,
-                  )
+                ? state.libraryLoading
+                      ? Center(
+                          child: CircularProgressIndicator(
+                            color: palette.accent,
+                          ),
+                        )
+                      : _empty(
+                          context,
+                          state,
+                          query: query,
+                          hasQuery: hasQuery,
+                          hits: hits,
+                        )
                 : BookGrid(books: state.books, onTap: _openBook),
           ),
         ],
@@ -367,8 +373,7 @@ class LibraryPageState extends State<LibraryPage> {
                 if (VellumPlatform.supportsDirectoryPicker) ...[
                   const SizedBox(height: VellumSpace.xs),
                   TextButton(
-                    onPressed: () =>
-                        unawaited(state.chooseAndImportCalibre()),
+                    onPressed: () => unawaited(state.chooseAndImportCalibre()),
                     child: const Text('Import calibre library'),
                   ),
                 ],

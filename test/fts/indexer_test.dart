@@ -175,6 +175,19 @@ void main() {
     );
   });
 
+  test('in-memory library indexes through the extractor isolates', () async {
+    final memory = Library(':memory:');
+    addTearDown(memory.close);
+    final file = File('${tmp.path}/memory.epub')..writeAsBytesSync(epubBytes());
+    final id = memory.addBook(
+      Book(title: 'memory', path: file.path, formats: ['epub']),
+    );
+    final memoryIndexer = FtsIndexer(memory);
+    expect(await memoryIndexer.indexBook(id), isTrue);
+    expect(memoryIndexer.search('moonstone'), isNotEmpty);
+    expect(await memoryIndexer.indexAll(), 0);
+  });
+
   test('indexAll yields to the event loop between batches', () async {
     for (var i = 0; i < 10; i++) {
       final file = File('${tmp.path}/yield-$i.epub')

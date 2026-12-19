@@ -82,86 +82,80 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   Widget build(BuildContext context) {
     final appState = AppState.of(context);
-    return ListenableBuilder(
-      listenable: appState,
-      builder: (context, _) {
-        final palette = context.palette;
-        final metadata = appState.plugins.metadataPlugins();
-        final stores = appState.plugins.storePlugins();
-        final bool supported = VellumPlatform.supportsPlugins;
-        final isEmpty = metadata.isEmpty && stores.isEmpty;
-        final Widget body;
-        final startError = _startError;
-        if (!supported) {
-          body = _unavailable(palette);
-        } else if (startError != null && isEmpty) {
-          // Nothing loaded: the failure is the whole story, never "no plugins".
-          body = _failure(palette, startError);
-        } else if (isEmpty) {
-          body = _empty(palette);
-        } else {
-          body = _installed(palette, metadata, stores);
-        }
-        return ColoredBox(
-          color: palette.background,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 900),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  VellumSpace.xl,
-                  VellumSpace.lg,
-                  VellumSpace.xl,
-                  0,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+    final palette = context.palette;
+    final metadata = appState.plugins.metadataPlugins();
+    final stores = appState.plugins.storePlugins();
+    final bool supported = VellumPlatform.supportsPlugins;
+    final isEmpty = metadata.isEmpty && stores.isEmpty;
+    final Widget body;
+    final startError = _startError;
+    if (!supported && isEmpty) {
+      body = _unavailable(palette);
+    } else if (startError != null && isEmpty) {
+      // Nothing loaded: the failure is the whole story, never "no plugins".
+      body = _failure(palette, startError);
+    } else if (isEmpty) {
+      body = _empty(palette);
+    } else {
+      body = _installed(palette, metadata, stores);
+    }
+    return ColoredBox(
+      color: palette.background,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 900),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              VellumSpace.xl,
+              VellumSpace.lg,
+              VellumSpace.xl,
+              0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Installed Plugins',
-                                style: VellumType.display(
-                                  30,
-                                  weight: FontWeight.w600,
-                                  height: 1.1,
-                                  letterSpacing: -0.5,
-                                  color: palette.text,
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                'Calibre-compatible sources for metadata and stores.',
-                                style: VellumType.ui(
-                                  12.5,
-                                  color: palette.textDim,
-                                ),
-                              ),
-                            ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Installed Plugins',
+                            style: VellumType.display(
+                              30,
+                              weight: FontWeight.w600,
+                              height: 1.1,
+                              letterSpacing: -0.5,
+                              color: palette.text,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: VellumSpace.md),
-                        if (supported)
-                          FilledButton.icon(
-                            onPressed: _adding ? null : _addPlugin,
-                            icon: const Icon(Icons.add, size: 17),
-                            label: const Text('Add Plugin…'),
+                          const SizedBox(height: 5),
+                          Text(
+                            supported
+                                ? 'Calibre-compatible sources for metadata and stores.'
+                                : 'Built-in book stores available on this device.',
+                            style: VellumType.ui(12.5, color: palette.textDim),
                           ),
-                      ],
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: VellumSpace.lg),
-                    Expanded(child: body),
+                    const SizedBox(width: VellumSpace.md),
+                    if (supported)
+                      FilledButton.icon(
+                        onPressed: _adding ? null : _addPlugin,
+                        icon: const Icon(Icons.add, size: 17),
+                        label: const Text('Add Plugin…'),
+                      ),
                   ],
                 ),
-              ),
+                const SizedBox(height: VellumSpace.lg),
+                Expanded(child: body),
+              ],
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 

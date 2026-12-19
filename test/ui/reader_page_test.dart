@@ -110,6 +110,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       return;
     }
+    await tester.pump();
+    // Opening reads files and parses the book on worker isolates; let that
+    // real async work finish before settling the route animation.
+    await tester.runAsync(() async {
+      await pumpUntil(
+        tester,
+        () => find.byType(SelectableText).evaluate().isNotEmpty,
+      );
+    });
     await tester.pumpAndSettle();
   }
 
@@ -145,6 +154,15 @@ void main() {
 
       // Next-chapter navigation swaps the document text.
       await tester.tap(find.byTooltip('Next'));
+      await tester.runAsync(() async {
+        await pumpUntil(
+          tester,
+          () => find
+              .textContaining('phrase number 2', findRichText: true)
+              .evaluate()
+              .isNotEmpty,
+        );
+      });
       await tester.pumpAndSettle();
       expect(
         find.textContaining('phrase number 2', findRichText: true),
@@ -306,9 +324,27 @@ void main() {
 
     // A chapter visit drops the ink and coming back reads it from the DB.
     await tester.tap(find.byTooltip('Next'));
+    await tester.runAsync(() async {
+      await pumpUntil(
+        tester,
+        () => find
+            .textContaining('phrase number 2', findRichText: true)
+            .evaluate()
+            .isNotEmpty,
+      );
+    });
     await tester.pumpAndSettle();
     expect(tester.widget<InkSurface>(find.byType(InkSurface)).strokes, isEmpty);
     await tester.tap(find.byTooltip('Previous'));
+    await tester.runAsync(() async {
+      await pumpUntil(
+        tester,
+        () => find
+            .textContaining('phrase number 1', findRichText: true)
+            .evaluate()
+            .isNotEmpty,
+      );
+    });
     await tester.pumpAndSettle();
     final reloadedSurface = tester.widget<InkSurface>(find.byType(InkSurface));
     expect(reloadedSurface.strokes, hasLength(1));
@@ -736,19 +772,6 @@ RenderEditable renderEditableOf(WidgetTester tester) {
 
   visit(tester.renderObject(find.byType(SelectableText)));
   return found!;
-}
-
-Future<void> pumpUntil(
-  WidgetTester tester,
-  bool Function() condition, {
-  int attempts = 200,
-}) async {
-  for (var i = 0; i < attempts; i++) {
-    if (condition()) return;
-    await tester.pump(const Duration(milliseconds: 16));
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  fail('condition not met');
 }
 
 List<int> tallPng() => img.encodePng(img.Image(width: 600, height: 900));

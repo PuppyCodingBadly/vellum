@@ -25,6 +25,7 @@ import 'metadata/sources/inventaire.dart';
 import 'metadata/sources/library_of_congress.dart';
 import 'metadata/sources/openlibrary.dart';
 import 'plugins/plugin_controller.dart';
+import 'store/libgen_store.dart';
 import 'stats/reading_stats.dart';
 import 'ui/home_page.dart';
 import 'ui/theme.dart';
@@ -55,11 +56,7 @@ Future<void> _start(String dataDir, CrashLog crashLog) async {
   );
 
   await VellumWindow.initialize();
-  unawaited(
-    VellumWindow.show(
-      onReady: () => crashLog.stage('window-ready'),
-    ),
-  );
+  unawaited(VellumWindow.show(onReady: () => crashLog.stage('window-ready')));
 
   Directory(dataDir).createSync(recursive: true);
   Directory(p.join(dataDir, 'covers')).createSync(recursive: true);
@@ -90,7 +87,10 @@ Future<void> _start(String dataDir, CrashLog crashLog) async {
     ..registerSource(LibraryOfCongress())
     ..registerSource(Inventaire());
 
-  final plugins = PluginController(pluginDir: pluginDir);
+  final plugins = PluginController(
+    pluginDir: pluginDir,
+    builtInStores: VellumPlatform.supportsPlugins ? const [] : [LibgenStore()],
+  );
   if (VellumPlatform.supportsPlugins) {
     unawaited(() async {
       try {
@@ -247,7 +247,7 @@ class _VellumAppState extends State<VellumApp> {
     return AppStateScope(
       state: _state,
       child: ListenableBuilder(
-        listenable: _state,
+        listenable: _state.appearanceListenable,
         builder: (context, _) => MaterialApp(
           title: 'Vellum',
           debugShowCheckedModeBanner: false,

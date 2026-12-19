@@ -4,7 +4,9 @@
 /// writable snapshot in a temp dir; the source library is never modified.
 library;
 
+import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -35,22 +37,109 @@ bool isCalibreLibrary(String folder) =>
 /// [progress], if given, is called as `progress(done, total)` every
 /// [_progressEveryRows] rows and once at the end.
 ///
-/// The scan and its database writes stay on the calling isolate; the loop
-/// yields to the event loop between rows so the UI keeps painting and a
-/// long import never freezes a frame.
+/// For file-backed libraries the snapshot copy, catalogue scan and database
+/// writes all run on a worker isolate that opens its own connection, so a
+/// large calibre import never blocks the UI isolate. In-memory libraries (test
+/// fixtures) yield to the event loop between rows on the calling isolate.
 Future<CalibreImportResult> importCalibreLibrary(
   Library library,
   String folder, {
   void Function(int done, int total)? progress,
-}) async => _importCalibreLibrary(library, folder, progress);
+}) {
+  if (library.path == ':memory:') {
+    return _importCalibreLibrary(library, folder, progress);
+  }
+  return _importCalibreLibraryOnWorker(
+    library.path,
+    folder,
+    progress: progress,
+  );
+}
 
 const _progressEveryRows = 25;
+
+Future<CalibreImportResult> _importCalibreLibraryOnWorker(
+  String libraryPath,
+  String folder, {
+  void Function(int done, int total)? progress,
+}) async {
+  final receive = ReceivePort();
+  final result = Completer<CalibreImportResult>();
+  receive.listen((message) {
+    if (result.isCompleted || message is! List || message.isEmpty) return;
+    switch (message[0]) {
+      case 'progress':
+        progress?.call(message[1] as int, message[2] as int);
+      case 'done':
+        result.complete(
+          CalibreImportResult()
+            ..added = message[1] as int
+            ..skipped = message[2] as int
+            ..failed = message[3] as int
+            ..firstError = message[4] as String,
+        );
+        receive.close();
+      case 'error':
+        final stack = message[2];
+        result.completeError(
+          message[1]!,
+          stack is StackTrace ? stack : StackTrace.current,
+        );
+        receive.close();
+      default:
+        result.completeError(StateError('Invalid calibre worker message'));
+        receive.close();
+    }
+  });
+  try {
+    await Isolate.spawn<List<Object?>>(_importCalibreWorker, <Object?>[
+      receive.sendPort,
+      libraryPath,
+      folder,
+    ], debugName: 'vellum-calibre-import');
+  } catch (_) {
+    receive.close();
+    rethrow;
+  }
+  return result.future;
+}
+
+/// Worker entry [Isolate.spawn] runs; messages arrive in send order so the
+/// final result cannot overtake the last progress update.
+@pragma('vm:entry-point')
+Future<void> _importCalibreWorker(List<Object?> args) async {
+  final replyPort = args[0] as SendPort;
+  final libraryPath = args[1] as String;
+  final folder = args[2] as String;
+  Library? library;
+  try {
+    library = Library(libraryPath, ownsSchema: false);
+    final imported = await _importCalibreLibrary(
+      library,
+      folder,
+      (done, total) => replyPort.send(<Object?>['progress', done, total]),
+      yieldBetweenRows: false,
+    );
+    replyPort.send(<Object?>[
+      'done',
+      imported.added,
+      imported.skipped,
+      imported.failed,
+      imported.firstError,
+    ]);
+  } catch (error, stack) {
+    replyPort.send(<Object?>['error', error, stack]);
+  } finally {
+    library?.close();
+  }
+}
 
 Future<CalibreImportResult> _importCalibreLibrary(
   Library library,
   String folder,
-  void Function(int, int)? progress,
-) async {
+  void Function(int, int)? progress, {
+  bool yieldBetweenRows = true,
+}) async {
   final root = Directory(folder).absolute.path;
   final dbPath = p.join(root, 'metadata.db');
   if (!File(dbPath).existsSync()) {
@@ -65,6 +154,7 @@ Future<CalibreImportResult> _importCalibreLibrary(
       throw ArgumentError('$dbPath is not a calibre metadata database');
     }
     final bookCols = _columns(conn, 'books');
+    final schema = _CalibreSchema.inspect(conn);
     const wanted = [
       'id',
       'title',
@@ -87,7 +177,7 @@ Future<CalibreImportResult> _importCalibreLibrary(
     for (final row in rows) {
       done++;
       try {
-        if (_importRow(conn, library, paths, row, bookCols)) {
+        if (_importRow(conn, library, paths, row, bookCols, schema)) {
           result.added++;
         } else {
           result.skipped++;
@@ -102,7 +192,7 @@ Future<CalibreImportResult> _importCalibreLibrary(
           (done % _progressEveryRows == 0 || done == total)) {
         progress(done, total);
       }
-      await Future<void>.delayed(Duration.zero);
+      if (yieldBetweenRows) await Future<void>.delayed(Duration.zero);
     }
     return result;
   } finally {
@@ -196,6 +286,64 @@ Set<String> _columns(Database conn, String table) => {
     row.values[1].toString(),
 };
 
+/// Optional calibre metadata tables and columns present in this snapshot.
+///
+/// Probed once per import instead of running `sqlite_master`/`PRAGMA` queries
+/// for every book's authors, tags, rating, and format fields.
+final class _CalibreSchema {
+  const _CalibreSchema({
+    required this.hasAuthors,
+    required this.hasAuthorsLink,
+    required this.hasTags,
+    required this.hasTagsLink,
+    required this.hasPublishers,
+    required this.hasPublishersLink,
+    required this.hasLanguages,
+    required this.hasLanguagesLink,
+    required this.hasComments,
+    required this.hasRatings,
+    required this.hasRatingsLink,
+    required this.hasIdentifiers,
+    required this.dataColumns,
+  });
+
+  factory _CalibreSchema.inspect(Database conn) {
+    final hasData = _hasTable(conn, 'data');
+    return _CalibreSchema(
+      hasAuthors: _hasTable(conn, 'authors'),
+      hasAuthorsLink: _hasTable(conn, 'books_authors_link'),
+      hasTags: _hasTable(conn, 'tags'),
+      hasTagsLink: _hasTable(conn, 'books_tags_link'),
+      hasPublishers: _hasTable(conn, 'publishers'),
+      hasPublishersLink: _hasTable(conn, 'books_publishers_link'),
+      hasLanguages: _hasTable(conn, 'languages'),
+      hasLanguagesLink: _hasTable(conn, 'books_languages_link'),
+      hasComments: _hasTable(conn, 'comments'),
+      hasRatings: _hasTable(conn, 'ratings'),
+      hasRatingsLink: _hasTable(conn, 'books_ratings_link'),
+      hasIdentifiers: _hasTable(conn, 'identifiers'),
+      dataColumns: hasData ? _columns(conn, 'data') : const <String>{},
+    );
+  }
+
+  final bool hasAuthors;
+  final bool hasAuthorsLink;
+  final bool hasTags;
+  final bool hasTagsLink;
+  final bool hasPublishers;
+  final bool hasPublishersLink;
+  final bool hasLanguages;
+  final bool hasLanguagesLink;
+  final bool hasComments;
+  final bool hasRatings;
+  final bool hasRatingsLink;
+  final bool hasIdentifiers;
+  final Set<String> dataColumns;
+
+  bool get hasDataFormats =>
+      dataColumns.containsAll(const {'book', 'format', 'name'});
+}
+
 List<String> _values(Database conn, String sql, int bookId) => [
   for (final row in conn.select(sql, [bookId]))
     if (row.values.first != null) row.values.first.toString(),
@@ -214,8 +362,8 @@ T _optional<T>(T fallback, T Function() fn) {
   }
 }
 
-List<String> _authorNames(Database conn, int bookId) {
-  if (!(_hasTable(conn, 'authors') && _hasTable(conn, 'books_authors_link'))) {
+List<String> _authorNames(Database conn, _CalibreSchema schema, int bookId) {
+  if (!(schema.hasAuthors && schema.hasAuthorsLink)) {
     return [];
   }
   return _values(
@@ -227,8 +375,8 @@ List<String> _authorNames(Database conn, int bookId) {
   );
 }
 
-List<String> _tagNames(Database conn, int bookId) {
-  if (!(_hasTable(conn, 'tags') && _hasTable(conn, 'books_tags_link'))) {
+List<String> _tagNames(Database conn, _CalibreSchema schema, int bookId) {
+  if (!(schema.hasTags && schema.hasTagsLink)) {
     return [];
   }
   return _values(
@@ -240,9 +388,8 @@ List<String> _tagNames(Database conn, int bookId) {
   );
 }
 
-String _publisher(Database conn, int bookId) {
-  if (!(_hasTable(conn, 'publishers') &&
-      _hasTable(conn, 'books_publishers_link'))) {
+String _publisher(Database conn, _CalibreSchema schema, int bookId) {
+  if (!(schema.hasPublishers && schema.hasPublishersLink)) {
     return '';
   }
   final names = _values(
@@ -255,9 +402,8 @@ String _publisher(Database conn, int bookId) {
   return names.isNotEmpty ? names.first : '';
 }
 
-String _language(Database conn, int bookId) {
-  if (!(_hasTable(conn, 'languages') &&
-      _hasTable(conn, 'books_languages_link'))) {
+String _language(Database conn, _CalibreSchema schema, int bookId) {
+  if (!(schema.hasLanguages && schema.hasLanguagesLink)) {
     return '';
   }
   final codes = _values(
@@ -270,8 +416,8 @@ String _language(Database conn, int bookId) {
   return codes.isNotEmpty ? codes.first : '';
 }
 
-String _description(Database conn, int bookId) {
-  if (!_hasTable(conn, 'comments')) return '';
+String _description(Database conn, _CalibreSchema schema, int bookId) {
+  if (!schema.hasComments) return '';
   final rows = _values(
     conn,
     'SELECT text FROM comments WHERE book = ?',
@@ -280,8 +426,8 @@ String _description(Database conn, int bookId) {
   return rows.isNotEmpty ? htmlToText(rows.first) : '';
 }
 
-double _rating(Database conn, int bookId) {
-  if (!(_hasTable(conn, 'ratings') && _hasTable(conn, 'books_ratings_link'))) {
+double _rating(Database conn, _CalibreSchema schema, int bookId) {
+  if (!(schema.hasRatings && schema.hasRatingsLink)) {
     return 0.0;
   }
   final rows = _values(
@@ -297,8 +443,13 @@ double _rating(Database conn, int bookId) {
   return (value / 2.0).clamp(0.0, 5.0);
 }
 
-String _isbn(Database conn, Row row, Set<String> bookCols) {
-  if (_hasTable(conn, 'identifiers')) {
+String _isbn(
+  Database conn,
+  _CalibreSchema schema,
+  Row row,
+  Set<String> bookCols,
+) {
+  if (schema.hasIdentifiers) {
     final rows = _values(
       conn,
       "SELECT value FROM identifiers"
@@ -314,14 +465,12 @@ String _isbn(Database conn, Row row, Set<String> bookCols) {
 /// Map lowercase format name to an existing file inside the library.
 Map<String, String> _formatFiles(
   Database conn,
+  _CalibreSchema schema,
   _LibraryPaths paths,
   int bookId,
   String bookPath,
 ) {
-  if (!_hasTable(conn, 'data')) return {};
-  if (!_columns(conn, 'data').containsAll({'book', 'format', 'name'})) {
-    return {};
-  }
+  if (!schema.hasDataFormats) return {};
   final bookDir = paths.path([bookPath]);
   if (bookDir.isEmpty || !Directory(bookDir).existsSync()) return {};
   final List<FileSystemEntity> entries;
@@ -411,6 +560,7 @@ bool _importRow(
   _LibraryPaths paths,
   Row row,
   Set<String> bookCols,
+  _CalibreSchema schema,
 ) {
   final bookId = row['id'] as int;
   final uuid = bookCols.contains('uuid')
@@ -424,7 +574,7 @@ bool _importRow(
   final bookPath = row['path']?.toString() ?? '';
   final files = _optional(
     <String, String>{},
-    () => _formatFiles(conn, paths, bookId, bookPath),
+    () => _formatFiles(conn, schema, paths, bookId, bookPath),
   );
   var preferred = '';
   for (final fmt in _preferredFormats) {
@@ -442,17 +592,17 @@ bool _importRow(
     sort: bookCols.contains('sort')
         ? (row['sort']?.toString() ?? '').trim()
         : '',
-    authors: _optional(<String>[], () => _authorNames(conn, bookId)),
-    isbn: _optional('', () => _isbn(conn, row, bookCols)),
-    publisher: _optional('', () => _publisher(conn, bookId)),
+    authors: _optional(<String>[], () => _authorNames(conn, schema, bookId)),
+    isbn: _optional('', () => _isbn(conn, schema, row, bookCols)),
+    publisher: _optional('', () => _publisher(conn, schema, bookId)),
     pubdate: _pubdate(bookCols.contains('pubdate') ? row['pubdate'] : null),
-    language: _optional('', () => _language(conn, bookId)),
-    description: _optional('', () => _description(conn, bookId)),
-    tags: _optional(<String>[], () => _tagNames(conn, bookId)),
+    language: _optional('', () => _language(conn, schema, bookId)),
+    description: _optional('', () => _description(conn, schema, bookId)),
+    tags: _optional(<String>[], () => _tagNames(conn, schema, bookId)),
     formats: files.keys.toList()..sort(),
     coverPath: _coverFile(paths, bookPath, hasCover),
     path: preferred,
-    rating: _optional(0.0, () => _rating(conn, bookId)),
+    rating: _optional(0.0, () => _rating(conn, schema, bookId)),
     sourceId: sourceId,
   );
   library.addBook(book);

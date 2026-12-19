@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../core/db.dart';
 import '../core/models.dart';
 import 'book_details_page.dart';
 import 'theme.dart';
@@ -12,7 +13,11 @@ import 'widgets/book_grid.dart';
 /// layouts drill down from the list into a single shelf. Shelf contents use the
 /// same [BookGrid] as the library.
 class ShelvesPage extends StatefulWidget {
-  const ShelvesPage({super.key});
+  const ShelvesPage({super.key, this.active = true});
+
+  /// Whether this tab is visible. Hidden tabs reuse their cached shelves and
+  /// books instead of re-querying the library on every app notification.
+  final bool active;
 
   @override
   State<ShelvesPage> createState() => _ShelvesPageState();
@@ -23,6 +28,52 @@ class _ShelvesPageState extends State<ShelvesPage> {
 
   int? _selectedShelfId;
   bool _showShelfDetail = false;
+
+  List<Map<String, Object?>>? _shelves;
+  Library? _shelvesLibrary;
+  int? _shelvesRevision;
+
+  int? _detailShelfId;
+  bool? _detailIncludeHidden;
+  List<Book>? _detailBooks;
+  Library? _detailLibrary;
+  int? _detailRevision;
+
+  List<Map<String, Object?>> _shelvesFor(AppState appState) {
+    final cached = _shelves;
+    if (cached != null &&
+        identical(_shelvesLibrary, appState.library) &&
+        _shelvesRevision == appState.libraryRevision) {
+      return cached;
+    }
+    final shelves = appState.library.listShelves();
+    _shelves = shelves;
+    _shelvesLibrary = appState.library;
+    _shelvesRevision = appState.libraryRevision;
+    return shelves;
+  }
+
+  List<Book> _detailBooksFor(AppState appState, int shelfId) {
+    final includeHidden = appState.showHidden;
+    final cached = _detailBooks;
+    if (cached != null &&
+        _detailShelfId == shelfId &&
+        _detailIncludeHidden == includeHidden &&
+        identical(_detailLibrary, appState.library) &&
+        _detailRevision == appState.libraryRevision) {
+      return cached;
+    }
+    final books = appState.library.shelfBooks(
+      shelfId,
+      includeHidden: includeHidden,
+    );
+    _detailBooks = books;
+    _detailShelfId = shelfId;
+    _detailIncludeHidden = includeHidden;
+    _detailLibrary = appState.library;
+    _detailRevision = appState.libraryRevision;
+    return books;
+  }
 
   int? _effectiveSelection(
     List<Map<String, Object?>> shelves, {
@@ -186,47 +237,34 @@ class _ShelvesPageState extends State<ShelvesPage> {
   @override
   Widget build(BuildContext context) {
     final appState = AppState.of(context);
-    return ListenableBuilder(
-      listenable: appState,
-      builder: (context, _) {
-        final shelves = appState.library.listShelves();
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = constraints.maxWidth >= _wideBreakpoint;
-            final selectedId = _effectiveSelection(shelves, wide: wide);
-            if (!wide && _showShelfDetail && selectedId != null) {
-              return _buildShelfDetail(
-                appState,
-                shelves,
-                selectedId,
-                narrow: true,
-              );
-            }
-            final list = _buildShelfList(
-              appState,
-              shelves,
-              selectedId,
-              wide: wide,
-            );
-            if (!wide) return list;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(width: 256, child: list),
-                VerticalDivider(width: 1, color: context.palette.line),
-                Expanded(
-                  child: selectedId == null
-                      ? const Center(child: Text('No shelves yet'))
-                      : _buildShelfDetail(
-                          appState,
-                          shelves,
-                          selectedId,
-                          narrow: false,
-                        ),
-                ),
-              ],
-            );
-          },
+    final shelves = widget.active
+        ? _shelvesFor(appState)
+        : _shelves ?? const <Map<String, Object?>>[];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= _wideBreakpoint;
+        final selectedId = _effectiveSelection(shelves, wide: wide);
+        if (!wide && _showShelfDetail && selectedId != null) {
+          return _buildShelfDetail(appState, shelves, selectedId, narrow: true);
+        }
+        final list = _buildShelfList(appState, shelves, selectedId, wide: wide);
+        if (!wide) return list;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(width: 256, child: list),
+            VerticalDivider(width: 1, color: context.palette.line),
+            Expanded(
+              child: selectedId == null
+                  ? const Center(child: Text('No shelves yet'))
+                  : _buildShelfDetail(
+                      appState,
+                      shelves,
+                      selectedId,
+                      narrow: false,
+                    ),
+            ),
+          ],
         );
       },
     );
@@ -354,10 +392,11 @@ class _ShelvesPageState extends State<ShelvesPage> {
     final palette = context.palette;
     final index = shelves.indexWhere((s) => s['id'] == shelfId);
     final name = index >= 0 ? shelves[index]['name'] as String : '';
-    final books = appState.library.shelfBooks(
-      shelfId,
-      includeHidden: appState.showHidden,
-    );
+    final books = widget.active
+        ? _detailBooksFor(appState, shelfId)
+        : _detailShelfId == shelfId
+        ? _detailBooks ?? const <Book>[]
+        : const <Book>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

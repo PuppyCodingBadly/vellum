@@ -4,7 +4,26 @@ library;
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:vellum/plugins/sidecar_client.dart';
+
+/// Pumps frames until [condition] holds, yielding real time between frames so
+/// background isolates and asynchronous file I/O can finish.
+///
+/// Call within [WidgetTester.runAsync] when the awaited work is real async
+/// (isolates, file I/O) rather than fake-async animations.
+Future<void> pumpUntil(
+  WidgetTester tester,
+  bool Function() condition, {
+  int attempts = 400,
+}) async {
+  for (var i = 0; i < attempts; i++) {
+    if (condition()) return;
+    await tester.pump(const Duration(milliseconds: 16));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  fail('condition not met');
+}
 
 /// A sidecar that never spawns a process, so widget tests leave no timers.
 class EmptySidecar extends SidecarClient {

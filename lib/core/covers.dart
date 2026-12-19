@@ -74,14 +74,24 @@ String thumbCachePath(String dataDir, int bookId, String coverPath) {
 /// A cached thumbnail is served only when it is a complete PNG. A truncated
 /// file (a legacy partial write) lacks the IEND trailer.
 bool _isCompletePng(File file) {
+  final tailLength = _pngEnd.length;
   try {
-    final bytes = file.readAsBytesSync();
-    if (bytes.length < _pngEnd.length) return false;
-    final tail = bytes.length - _pngEnd.length;
-    for (var i = 0; i < _pngEnd.length; i++) {
-      if (bytes[tail + i] != _pngEnd[i]) return false;
+    final length = file.lengthSync();
+    if (length < tailLength) return false;
+    // Read only the trailer: a complete thumbnail can be hundreds of KiB, and
+    // the check runs for every cover the grid shows.
+    final handle = file.openSync();
+    try {
+      handle.setPositionSync(length - tailLength);
+      final tail = handle.readSync(tailLength);
+      if (tail.length != tailLength) return false;
+      for (var i = 0; i < tailLength; i++) {
+        if (tail[i] != _pngEnd[i]) return false;
+      }
+      return true;
+    } finally {
+      handle.closeSync();
     }
-    return true;
   } catch (_) {
     return false;
   }
