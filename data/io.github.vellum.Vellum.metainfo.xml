@@ -25,6 +25,18 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.7.0" date="2026-12-19">
+      <description>
+        <p>Vellum stays responsive while it works. Opening books, turning
+        chapters, importing folders or calibre libraries, full-text
+        indexing and catalogue searches now run in the background, and
+        hidden tabs stop re-reading the library on every change.</p>
+        <p>Android gains the built-in Library Genesis store in Get Books,
+        with hardened download resolution: only trusted mirrors are
+        contacted, redirects stay on the same origin, and responses are
+        size-capped.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-13">
       <description>
         <p>The Linux Flatpak now uses the supported GNOME 51 runtime and
