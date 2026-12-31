@@ -17,6 +17,7 @@ import 'package:vellum/plugins/sidecar_client.dart';
 import 'package:vellum/stats/reading_stats.dart';
 import 'package:vellum/store/store_plugin.dart';
 import 'package:vellum/ui/store_page.dart';
+import '../support/test_support.dart';
 
 class _FakeStore implements Store {
   @override
@@ -280,8 +281,15 @@ void main() {
 
     pending.complete(File(p.join(tmp.path, 'missing.epub')));
     await tester.pump();
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump();
+    await tester.runAsync(() async {
+      await pumpUntil(
+        tester,
+        () => find
+            .textContaining('could not add it to the library')
+            .evaluate()
+            .isNotEmpty,
+      );
+    });
     await tester.pump();
     expect(
       find.textContaining('could not add it to the library'),
